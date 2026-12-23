@@ -382,14 +382,25 @@ def bridge_desktop(instance):
     # Join the instance's PrivateTmp mount namespace in the parent so file
     # imports, exports, and CacheRegistry receipts stay isolated per instance
     # while remaining visible to the X11 worker and Claude Desktop.
-    pid = enter_desktop_mount_namespace(instance)
-    net_fd = os.open('/proc/' + str(pid) + '/ns/net', os.O_RDONLY)
+    # Rootless Docker containers lack CAP_SYS_PTRACE, so opening another user's
+    # /proc/<pid>/ns/* returns EACCES/EPERM. Keep text/image X11 clipboard
+    # sync alive in that case instead of aborting the whole bridge.
+    try:
+        pid = enter_desktop_mount_namespace(instance)
+    except PermissionError:
+        pid = desktop_pid(instance)
+    net_fd = None
+    try:
+        net_fd = os.open('/proc/' + str(pid) + '/ns/net', os.O_RDONLY)
+    except PermissionError:
+        net_fd = None
     try:
         bridge(displays=((display, 'cage'),), authorities={display: authority},
-               namespace_fds=(net_fd,),
+               namespace_fds=(net_fd,) if net_fd is not None else (),
                display_exists=lambda _name: Path('/proc/' + str(pid)).is_dir())
     finally:
-        os.close(net_fd)
+        if net_fd is not None:
+            os.close(net_fd)
 
 
 def clipboard_worker(name, connection, authority=None):

@@ -37,6 +37,20 @@ class DesktopSelectionTests(unittest.TestCase):
             with patch.object(clipboard.Path, 'is_dir', return_value=False):
                 self.assertFalse(display_exists(':0'))
 
+    def test_scoped_bridge_continues_when_proc_ns_open_is_denied(self):
+        with patch.object(clipboard, 'desktop_display', return_value=(':0', '/run/test/Xauthority')), \
+             patch.object(clipboard, 'enter_desktop_mount_namespace', side_effect=PermissionError(13, 'Permission denied')), \
+             patch.object(clipboard, 'desktop_pid', return_value=123) as get_pid, \
+             patch.object(clipboard.os, 'open', side_effect=PermissionError(13, 'Permission denied')), \
+             patch.object(clipboard.os, 'close') as close, \
+             patch.object(clipboard, 'bridge') as bridge:
+            clipboard.bridge_desktop('a' * 24)
+            get_pid.assert_called_once_with('a' * 24)
+            self.assertEqual(bridge.call_args.kwargs['displays'], ((':0', 'cage'),))
+            self.assertEqual(bridge.call_args.kwargs['authorities'], {':0': '/run/test/Xauthority'})
+            self.assertEqual(bridge.call_args.kwargs['namespace_fds'], ())
+            close.assert_not_called()
+
     def test_enter_desktop_mount_namespace_validates_id_and_resets_tempdir(self):
         with self.assertRaises(ValueError):
             clipboard.enter_desktop_mount_namespace('../bad')
