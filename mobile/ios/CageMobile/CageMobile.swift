@@ -567,6 +567,45 @@ private struct CageButtonStyle: ButtonStyle {
     }
 }
 
+// Keep the hint in the content overlay, outside the navigation bar's clipping bounds.
+private struct TrailingIconAction: ViewModifier {
+    let name: LocalizedStringKey
+    let symbol: String
+    let action: () -> Void
+    @FocusState private var focused: Bool
+    @State private var hovering = false
+    @State private var held = false
+    @State private var dismissed = false
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: action) {Image(systemName: symbol)}
+                    .accessibilityLabel(Text(name))
+                    .focused($focused)
+                    .onChange(of: focused) {dismissed = false}
+                    .onHover {hovering = $0; dismissed = false}
+                    .onKeyPress(.escape) {dismissed = true; return .handled}
+                    .highPriorityGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                        dismissed = false
+                        held = true
+                    })
+            }
+        }.overlay(alignment: .topTrailing) {
+            if !dismissed && (hovering || focused || held) {
+                Text(name).font(.caption).foregroundStyle(CageStyle.ink)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.trailing, 12).padding(.top, 4)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }.task(id: held) {
+            guard held else {return}
+            do {try await Task.sleep(for: .milliseconds(1800)); held = false} catch {}
+        }.onDisappear {held = false; hovering = false}
+    }
+}
+
 private struct ActionLabel: View {
     let title: String
     let symbol: String
@@ -986,11 +1025,6 @@ struct CageMobileApp: App {
             }.scrollBounceBehavior(.basedOnSize)
         }.background(CageStyle.paper.ignoresSafeArea()).buttonStyle(CageButtonStyle())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {showingSettings = true} label: {Image(systemName: "gearshape")}
-                        .accessibilityLabel("设置")
-                }
-            }
+            .modifier(TrailingIconAction(name: "设置", symbol: "gearshape") {showingSettings = true})
     }
 }
