@@ -24,7 +24,7 @@ try {
   browser = await playwright[engine].launch();
   const context = await browser.newContext({viewport:{width:390, height:844}, hasTouch:true, isMobile:true, deviceScaleFactor:1, userAgent:"CageMobile/1"});
   await context.addInitScript(() => {
-    window.__cageDevices = {current:"a", devices:[{id:"a",name:"Cage 工作电脑"},{id:"b",name:"另一台电脑"}]};
+    window.__cageDevices = {current:"a", settings:location.search === "?page=archived", devices:[{id:"a",name:"Cage 工作电脑"},{id:"b",name:"另一台电脑"}]};
     window.deviceCommands = [];
     window.CageDevices = {postMessage(raw) {
       const message = JSON.parse(raw); window.deviceCommands.push(message);
@@ -34,6 +34,21 @@ try {
       }
     }};
   });
+  if (engine === "webkit") {
+    // Use the same sample responses as the bundled iOS simulator workspace.
+    const source = await readFile(new URL("../../mobile/ios/CageMobile/SimulatorWorkspacePreview.swift",import.meta.url),"utf8");
+    const preview = await context.newPage();
+    await preview.addInitScript(source.split('static let fixture = #"""')[1].split('"""#')[0]);
+    const errors = [];
+    preview.on("pageerror",e=>errors.push(e.message));
+    await preview.goto("http://127.0.0.1:"+httpd.address().port);
+    await preview.getByRole("button",{name:"检查移动端界面",exact:true}).click();
+    await preview.getByRole("textbox",{name:"消息"}).waitFor({timeout:5000});
+    await preview.evaluate(()=>window.dispatchEvent(new Event("cage-open-archives")));
+    await preview.getByRole("button",{name:"返回设置"}).waitFor();
+    assert.deepEqual(errors,[]);
+    await preview.close();
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const image = await page.evaluate(() => {
@@ -83,6 +98,7 @@ try {
       return reply(session);
     }
     if (path === "/api/mobile/cli/sessions") return reply({sessions:sessionList});
+    if (path.endsWith("/account")) return reply({session:sessionList.find(s => path.endsWith("/"+s.id+"/account")), supported:false, candidates:[]});
     if (path.startsWith("/api/mobile/cli/sessions/")) return reply(sessionList.find(s => path.endsWith(s.id)));
     if (path.startsWith("/api/mobile/desktop/")) {
       if (!desktopEnabled) return route.fulfill({status:403,contentType:"text/plain",body:"请在电脑上允许 Claude Desktop。"});
@@ -194,6 +210,48 @@ try {
   const secondFolder = drawer.getByRole("button",{name:"项目 个人网站",exact:true});
   const exit = drawer.getByRole("link",{name:"退出",exact:true});
   await drawer.getByRole("button",{name:"移动端导航",exact:true}).waitFor();
+  const settings = drawer.getByRole("button",{name:"设置",exact:true});
+  assert.equal(await drawer.getByText("已归档会话").count(),0);
+  // Older shells do not advertise native settings, even when they have
+  // a device bridge. Their archive route must remain usable.
+  await settings.click();
+  await page.getByRole("button",{name:"已归档会话",exact:true}).click();
+  await page.getByRole("button",{name:"返回设置",exact:true}).click();
+  await page.getByRole("button",{name:"返回会话",exact:true}).click();
+  await drawer.getByRole("button",{name:"移动端导航",exact:true}).click();
+  await drawer.waitFor({state:"hidden"});
+  const draft = page.getByRole("textbox",{name:"消息",exact:true});
+  await draft.fill("保留原会话的草稿");
+  assert.equal(await draft.inputValue(),"保留原会话的草稿");
+  await page.evaluate(ios => {
+    if (ios) {
+      delete window.CageDevices;
+      window.webkit = {messageHandlers:{cageDevices:{postMessage:message => window.deviceCommands.push(message)}}};
+    }
+    window.__cageDevices.settings = true;
+    window.dispatchEvent(new CustomEvent("cage-devices",{detail:window.__cageDevices}));
+  }, engine === "webkit");
+  const commands = () => page.evaluate(()=>window.deviceCommands.filter(m=>m.action==="settings"));
+  const original = await page.evaluate(()=>history.state.cageCLI);
+  await menu.click();
+  await settings.click();
+  await drawer.waitFor({state:"hidden"});
+  assert.deepEqual(await commands(),[{action:"settings"}]);
+  assert.deepEqual(await page.evaluate(()=>history.state.cageCLI),original);
+  assert.equal(await draft.inputValue(),"保留原会话的草稿");
+  await page.evaluate(()=>window.dispatchEvent(new Event("cage-open-archives")));
+  await page.getByRole("button",{name:"返回设置",exact:true}).click();
+  await draft.waitFor();
+  assert.equal((await commands()).length,2);
+  assert.equal(await draft.inputValue(),"保留原会话的草稿");
+  // Cold launch from the home settings has no previous history entry.
+  await page.goto(origin+"?page=archived");
+  await page.getByRole("button",{name:"返回设置",exact:true}).click();
+  await menu.waitFor();
+  assert.deepEqual(await commands(),[{action:"settings"}]);
+  assert.equal(await page.evaluate(()=>history.state.cageCLI.tool),"code");
+  await page.goto(origin+"?reset");
+  await drawer.waitFor();
   if (process.env.CAGE_TEST_MOBILE_CAPTURE) {
     await mkdir(process.env.CAGE_TEST_MOBILE_CAPTURE,{recursive:true});
     await page.screenshot({path:join(process.env.CAGE_TEST_MOBILE_CAPTURE,engine+"-workspace-drawer.png")});
@@ -230,6 +288,19 @@ try {
     await page.waitForFunction(() => !document.querySelector('button[aria-label="重新加载网页"]')?.disabled);
   };
   await ready();
+  await page.evaluate(()=>{
+    window.__cageDevices.settings = true;
+    window.dispatchEvent(new CustomEvent("cage-devices",{detail:window.__cageDevices}));
+  });
+  await menu.click();
+  await settings.click();
+  await drawer.waitFor({state:"hidden"});
+  assert.equal((await commands()).length,1);
+  await page.evaluate(()=>window.dispatchEvent(new Event("cage-open-archives")));
+  await page.getByRole("button",{name:"返回设置",exact:true}).click();
+  await ready();
+  assert.equal(closes,0,"settings and archives closed the active browser");
+  assert.equal(opens,1);
   assert.equal(await page.locator(".topbar input").count(),1);
   assert.equal(Math.round((await imageView.boundingBox()).y), Math.round((await page.locator(".topbar").boundingBox()).height));
   // Browser reload must resume by GET, even when the remote browser is idle.

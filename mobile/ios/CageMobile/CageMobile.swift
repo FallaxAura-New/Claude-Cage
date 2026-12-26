@@ -36,6 +36,7 @@ final class DeviceWebBridge: NSObject, WKScriptMessageHandler {
         }
         guard model.showingWorkspace, model.selectedDeviceID == id else {return}
         if action == "home" {model.leaveWorkspace()}
+        else if action == "settings" {model.showingSettings = true}
     }
 }
 
@@ -54,6 +55,7 @@ final class ConnectionModel: ObservableObject {
     @Published var devices: [ConnectedDevice] = []
     @Published var selectedDeviceID: String?
     @Published var showingWorkspace = false
+    @Published var showingSettings = false
     var selectedDevice: ConnectedDevice? {devices.first {$0.id == selectedDeviceID}}
 
     private var invitation: Invitation?
@@ -216,6 +218,7 @@ final class ConnectionModel: ObservableObject {
     }
     func leaveWorkspace() {
         workspaceRevision += 1
+        showingSettings = false
         showingWorkspace = false
     }
     func openArchivedSessions() {
@@ -229,7 +232,7 @@ final class ConnectionModel: ObservableObject {
     func selectDevice(_ id: String) {
         guard devices.contains(where: {$0.id == id}) else {return}
         workspaceRevision += 1
-        selectedDeviceID = id; showingWorkspace = true
+        selectedDeviceID = id; showingWorkspace = true; showingSettings = false
         session = selectedDevice?.connection
         publishDevices()
     }
@@ -273,7 +276,7 @@ final class ConnectionModel: ObservableObject {
     }
     private var navigationDelegates: [String: WKNavigationDelegate] = [:]
     private func deviceScript(_ current: String) -> String {
-        let value: [String: Any] = ["current": current, "devices": devices.map {["id": $0.id, "name": $0.name]}]
+        let value: [String: Any] = ["current": current, "settings": true, "devices": devices.map {["id": $0.id, "name": $0.name]}]
         let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
         return "window.__cageDevices=" + String(decoding: data, as: UTF8.self) + ";window.dispatchEvent(new CustomEvent('cage-devices',{detail:window.__cageDevices}));"
     }
@@ -297,6 +300,8 @@ final class ConnectionModel: ObservableObject {
         old.webView.configuration.userContentController.removeScriptMessageHandler(forName: "cageDevices")
         devices.removeAll {$0.id == id}; navigationDelegates.removeValue(forKey: id)
         if selectedDeviceID == id {
+            // Never return from settings to a different computer on expiry.
+            if showingSettings && showingWorkspace { showingSettings = false; showingWorkspace = false }
             workspaceRevision += 1
             selectedDeviceID = devices.first?.id; session = selectedDevice?.connection
             if selectedDeviceID == nil {showingWorkspace = false}
@@ -928,7 +933,6 @@ struct CageMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = ConnectionModel()
     @AppStorage("appearance-theme") private var theme = CageTheme.system
-    @State private var showingSettings = false
     @State private var pairing = false
 
     var body: some Scene {
@@ -941,17 +945,17 @@ struct CageMobileApp: App {
                         home
                     }
                 }
-                .navigationDestination(isPresented: $showingSettings) {
+                .navigationDestination(isPresented: $model.showingSettings) {
                     SettingsScreen(model: model, theme: $theme, connect: model.connect)
                 }
             }.tint(CageStyle.ink).preferredColorScheme(theme.scheme)
                 .sheet(isPresented: $pairing) {
                     ConnectionSheet(model: model, previewConnected: {
-                        pairing = false; showingSettings = false; model.startPreview()
+                        pairing = false; model.startPreview()
                     }).tint(CageStyle.ink).preferredColorScheme(theme.scheme)
                 }
                 .onChange(of: model.showingWorkspace) { _, connected in
-                    if connected {pairing = false; showingSettings = false}
+                    if connected {pairing = false}
                 }
                 .onChange(of: model.relay) {model.verified = false}
                 .onChange(of: model.pin) {model.verified = false}
@@ -988,7 +992,7 @@ struct CageMobileApp: App {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {showingSettings = true} label: {Image(systemName: "gearshape")}
+                    Button {model.showingSettings = true} label: {Image(systemName: "gearshape")}
                         .accessibilityLabel("设置")
                 }
             }
