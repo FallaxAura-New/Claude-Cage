@@ -103,3 +103,10 @@ export function terminalGeometry(tree, width, height) {
   place(tree, { left: 0, top: 0, width: Math.max(width, minimum.width), height: Math.max(height, minimum.height) });
   return { panes, dividers, minimum };
 }
+
+export function closestSplitEdge(pane, x, y) {
+  const across = (x - pane.left) / pane.width;
+  const down = (y - pane.top) / pane.height;
+  const edges = [["left", across], ["right", 1 - across], ["top", down], ["bottom", 1 - down]];
+  return edges.reduce((closest, edge) => edge[1] < closest[1] ? edge : closest);
+}

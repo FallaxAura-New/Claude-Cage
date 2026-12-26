@@ -20,31 +20,11 @@ export function accountBrowsers(catalog) {
   return rows.concat(bound.filter(item => !registered.has(item.account_id)));
 }
 
-export function addDesktopBeside(panes, account, defaultEntry) {
-  const current = panes.length ? panes : defaultEntry ? [defaultEntry] : [];
-  if (current.some((pane) => pane.id === account.id)) return current;
-  if (account.id === "default") return [account, ...current.slice(0, 1)];
-  return current.length ? [current[0], account] : [account];
-}
-
-export function removeDesktopPane(panes, id) {
-  const next = panes.filter((pane) => pane.id !== id);
-  if (next.length === 1 && next[0].id === "default") return [];
-  return next;
-}
-
 export function pasteActiveDesktopPane({ activePaneID, defaultControl, controls, text, onUnavailable }) {
   const target = activePaneID === "default" ? defaultControl : controls?.get(activePaneID);
   if (target?.pasteText(text)) return true;
   onUnavailable?.();
   return false;
-}
-
-export function activeDesktopPaneID(panes, focusedID = "") {
-  if (!Array.isArray(panes) || !panes.length) return "default";
-  return panes.some((pane) => pane.id === focusedID)
-    ? focusedID
-    : panes[panes.length - 1].id;
 }
 
 export function hasDefaultDesktop(catalog) {

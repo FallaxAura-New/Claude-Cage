@@ -11,9 +11,8 @@ const pane = (collapsed, rtl = false) => `
   <div dir="${rtl ? "rtl" : "ltr"}" class="account-desktop-shell">
     <div class="account-desktop-panes">
       <section class="account-desktop-pane ${collapsed ? "desktop-toolbar-collapsed" : ""}">
-        ${collapsed ? "" : `<header class="desktop-toolbar-collapsible">
-          <strong class="account-desktop-title">#01 Work</strong>
-          <button>Close</button>
+        ${collapsed ? "" : `<header class="desktop-tabs">
+          <div class="pane-tabs"><div class="desktop-tab"><button role="tab">#01 Work</button></div></div>
           <button class="icon-button desktop-toolbar-toggle" aria-label="Collapse">^</button>
         </header>`}
         <div class="account-desktop-screen"></div>
@@ -62,32 +61,4 @@ test("a collapsed numbered Desktop toolbar gives the display the full height bes
     await page.getByRole("button", { name: "Expand" }).focus();
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Expand");
   }
-
-  // Mixed split: when both left default pane and right numbered pane collapse,
-  // both displays reclaim the full viewport height and stay vertically aligned.
-  await load(`
-    <style>body { margin: 0; height: 100vh; } .account-desktop-shell { height: 100vh; }</style>
-    <div class="account-desktop-shell">
-      <div class="account-desktop-panes">
-        <section class="account-desktop-pane split-default-pane desktop-toolbar-collapsed">
-          <section class="claude-desktop-view"><div class="desktop-screen"></div></section>
-          <div class="desktop-toolbar-rail">
-            <button class="icon-button desktop-toolbar-toggle" aria-label="Expand default">v</button>
-          </div>
-        </section>
-        <section class="account-desktop-pane desktop-toolbar-collapsed">
-          <div class="account-desktop-screen"></div>
-          <div class="desktop-toolbar-rail">
-            <button class="icon-button desktop-toolbar-toggle" aria-label="Expand account">v</button>
-          </div>
-        </section>
-      </div>
-    </div>
-  `);
-  const leftScreen = await page.locator(".split-default-pane .desktop-screen").boundingBox();
-  const rightScreen = await page.locator(".account-desktop-screen").boundingBox();
-  assert.equal(leftScreen.y, 0);
-  assert.equal(rightScreen.y, 0);
-  assert.equal(leftScreen.height, 640);
-  assert.equal(rightScreen.height, 640);
 });

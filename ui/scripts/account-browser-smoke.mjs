@@ -245,7 +245,9 @@ try {
   const otherPane = page.getByRole("region", { name: "#02 个人" });
   await otherPane.waitFor();
   await checkBrowserArea(pane);
-  assert.equal(await otherPane.locator("header, .desktop-toolbar-rail").count(), 0);
+  // Only the actual browser stays headerless. Desktop needs a draggable tab
+  // even when it shares a browser profile or previously hid its toolbar.
+  await otherPane.getByRole("tab", { name: "#02 个人" }).waitFor();
   await choose("退出分屏", "#02 个人");
   await otherPane.waitFor({ state: "hidden" });
   await checkBrowserArea(pane);

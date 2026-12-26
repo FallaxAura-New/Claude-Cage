@@ -3,7 +3,7 @@ import { useSSHNavigation } from "./remote-hosts";
 import { menuAnchor } from "./anchored-menu.mjs";
 import { TerminalSplitView } from "./terminal-split-view";
 import { rememberDragRelease, reorderedTap } from "./reordered-tap.mjs";
-import { adjacentTerminal, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
+import { adjacentTerminal, closestSplitEdge, containsPane, resizeTerminalSplit, splitTerminal } from "./terminal-splits.mjs";
 import { canPlaceTerminalSplit, terminalLayoutScope } from "./workspace-layout-state.mjs";
 import { savedLayoutTab, useWorkspaceLayout } from "./workspace-layout.js";
 import { isMac, shortcut } from "./platform.mjs";
@@ -67,7 +67,6 @@ import { ProjectRecovery } from "./project-recovery";
 import { DesktopPanes, accountDisplayKey, useAccountDesktops, useRecentDisplays } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
-  activeDesktopPaneID,
   accountBrowsers,
   loginDestination,
   claudeDesktopUpdateEventAction,
@@ -580,8 +579,7 @@ function App() {
       notify(e.message);
     }
   };
-  const [activeDesktopPane, setActiveDesktopPane] = useState("");
-  const activeDesktopID = activeDesktopPaneID(accountDesktops.panes, activeDesktopPane);
+  const activeDesktopID = accountDesktops.activeID;
   const viewingAccountDesktop = desktopOpen && activeDesktopID !== "default";
   const audioEnabled = workbenchAudioEnabled({
     running,
@@ -756,10 +754,7 @@ function App() {
     if (dragged.kind === "terminal" && target) {
       if (target.dataset.terminalPane === id) return null;
       const pane = target.getBoundingClientRect();
-      const across = (x - pane.left) / pane.width;
-      const down = (y - pane.top) / pane.height;
-      const edges = [["left", across], ["right", 1 - across], ["top", down], ["bottom", 1 - down]];
-      const [side] = edges.reduce((closest, edge) => edge[1] < closest[1] ? edge : closest);
+      const [side] = closestSplitEdge(pane, x, y);
       const horizontal = side === "left" || side === "right";
       const width = horizontal ? pane.width / 2 : pane.width;
       const height = horizontal ? pane.height : pane.height / 2;
@@ -932,6 +927,10 @@ function App() {
       return;
     }
     if (catalog?.default_removed) return;
+    if (isMultiDesktopMode(catalog)) {
+      const entry = catalog.instances.find(item => item.id === "default");
+      if (entry) return accountDesktops.act(entry, "start");
+    }
     accountDesktops.clear();
     setManagementPage("");
     setHome(false);
@@ -1889,7 +1888,11 @@ function App() {
           rename
         )
           document.dispatchEvent(new Event("cage-close-modal"));
-        else if (desktopOpen) { if (!sendTabCommand("closeTab")) setDesktopOpen(false); }
+        else if (desktopOpen) {
+          if (sendTabCommand("closeTab")) return;
+          if (accountDesktops.activeTab) accountDesktops.hidePane(activeDesktopID);
+          else setDesktopOpen(false);
+        }
         else if (current) await closeTab(current);
       }
       if (command === "quit") {
@@ -1952,6 +1955,8 @@ function App() {
     desktopOpen,
     pluginDesktopOpen,
     viewingAccountDesktop,
+    activeDesktopID,
+    accountDesktops.activeTab,
     terminalChoice,
   ]);
   const project = tr(projectName(contentWorkspace, groups, tr("新项目")));
@@ -2531,7 +2536,6 @@ function App() {
               background={!desktopOpen}
               ref={accountDesktopControl}
               defaultControl={remote}
-              onActivePane={setActiveDesktopPane}
               model={accountDesktops}
               ready={Boolean(status.ready)}
               visible={desktopOpen && !settingsOpen && !managementPage}
