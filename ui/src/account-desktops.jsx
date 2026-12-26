@@ -480,10 +480,9 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
     }}>
       <InstanceGroupHeader icon={Monitor} label="Claude Desktop" expanded={expanded} active={headerSelected}
         onToggle={model.toggle}>
-        {expanded && selected && panes.length > 1 && (layout.zoom
-          ? <DesktopRowAction icon={Minimize} label={tr("还原分屏")} onClick={() => model.zoom(layout.focus)} />
-          : <DesktopRowAction icon={ScanSearch} label={tr("识别所有分屏")} aria-pressed={!!marker?.pinned && !marker.id}
-              {...identify("")} />)}
+        {expanded && selected && panes.length > 1 && !layout.zoom &&
+          <DesktopRowAction icon={ScanSearch} label={tr("识别所有分屏")} aria-pressed={!!marker?.pinned && !marker.id}
+            {...identify("")} />}
       </InstanceGroupHeader>
       {drag && <DesktopGhost drag={drag} account={rowsByID(drag.id)} joined={model.preview?.joined} />}
       {expanded && (
@@ -528,8 +527,10 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                         onClick={() => model.act(a, "start", true)}
                       />
                     )}
-                    {shown && panes.length > 1 && !layout.zoom &&
-                      <DesktopRowAction icon={Maximize} label={tr("放大到工作区")} disabled={!!pending} onClick={() => model.zoom(a.id)} />}
+                    {shown && panes.length > 1 &&
+                      <DesktopRowAction icon={layout.zoom ? Minimize : Maximize}
+                        label={layout.zoom ? tr("还原分屏") : tr("放大到工作区")}
+                        disabled={!!pending} onClick={() => model.zoom(a.id)} />}
                     {shown && <DesktopRowAction icon={X} label={tr("移出工作区，保持运行")} disabled={!!pending} onClick={() => model.hidePane(a.id)} />}
                     {canStop && (
                       <DesktopRowAction

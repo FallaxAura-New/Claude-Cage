@@ -120,13 +120,26 @@ try {
   assert.equal(await visible.count(), 4);
   const original = await pane(2).locator("canvas").elementHandle();
   await capture("four");
+  const sidebarBox = await nav.boundingBox();
+  const restore = i => actions(i).getByRole("button", { name: "还原分屏" });
+  const hint = page.getByRole("tooltip").filter({ hasText: "还原分屏" });
   await row(0).hover();
   await actions(0).getByRole("button", { name: "放大到工作区" }).click();
   await pane(2).waitFor({ state: "hidden" });
   await row(1).click();
   await pane(1).waitFor();
   assert.equal(await visible.count(), 1);
-  await nav.getByRole("button", {name:"还原分屏"}).click();
+  assert.deepEqual(await nav.boundingBox(), sidebarBox);
+  assert.equal(await restore(1).count(), 1, "restore belongs on the zoomed instance row");
+  assert.equal(await nav.getByRole("button", { name: "还原分屏" }).count(), 1);
+  await restore(1).hover();
+  await hint.waitFor();
+  assert.deepEqual(await nav.boundingBox(), sidebarBox);
+  await screen(1).hover();
+  await hint.waitFor({ state: "hidden" });
+  await row(1).press(process.env.CAGE_TEST_BROWSER === "webkit" ? "Alt+Tab" : "Tab");
+  await hint.waitFor();
+  await restore(1).press("Enter");
   await pane(0).waitFor();
   const mask = value => page.evaluate(hidden => {
     localStorage.setItem("cage-hide-claude-account-names", hidden ? "1" : "0");
@@ -153,9 +166,12 @@ try {
   await pane(1).waitFor({ state: "hidden" });
   assert.equal(await visible.count(), 1);
   assert.ok(await original.isVisible());
-  await nav.getByRole("button", {name:"还原分屏"}).click();
+  await row(2).hover();
+  await restore(2).click();
   await pane(1).waitFor();
   assert.deepEqual(await Promise.all(instances.map((_, i) => pane(i).boundingBox())), grid);
+  // The viewer scales its canvas asynchronously after the pane becomes visible.
+  await pane(1).locator("canvas").waitFor();
   assert.ok(await canvas.isVisible(), "zoom disconnected another account");
   await place(row(3), 3, 2, .5, .5);
   assert.equal(await visible.count(), 4);
