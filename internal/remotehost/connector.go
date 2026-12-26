@@ -79,7 +79,7 @@ func ValidateManifest(m ServerManifest) error {
 	}
 	supported := m.Platform == "linux" && (m.Runtime == "container" || m.Runtime == "lima") ||
 		m.Platform == "darwin" && m.Runtime == "lima" ||
-		m.Platform == "windows" && m.Runtime == "windows-remote"
+		m.Platform == "windows" && (m.Runtime == "lima" || m.Runtime == "windows-remote")
 	if !instancePattern.MatchString(m.InstanceID) || !supported || len(m.Version) > 128 || hasControl(m.Version) {
 		return failure("manifest_invalid", "云端 Cage 身份响应无效")
 	}
