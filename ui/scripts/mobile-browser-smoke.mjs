@@ -358,18 +358,21 @@ try {
   const initialField = await field.elementHandle();
   // Shrinking for a soft keyboard and rotating both invalidate the frame's
   // coordinates. Neither changes the identity of this remote editable field.
-  for (const size of [{width:390,height:575}, {width:844,height:390}, {width:390,height:844}]) {
+  const resizeAndWaitForFrame = async (size, expectedFocus) => {
     const before = frame.document;
     const fresh = page.waitForResponse(async response => {
       if (!response.url().endsWith("/frame") || !response.ok()) return false;
       const value = await response.json();
       const stage = await imageView.boundingBox();
-      return stage && value.document !== before && value.focus === "email-field" &&
+      return stage && value.document !== before && (!expectedFocus || value.focus === expectedFocus) &&
         value.width === Math.round(stage.width) && value.height === Math.round(stage.height);
     });
     await page.setViewportSize(size);
     await fresh;
     await ready();
+  };
+  for (const size of [{width:390,height:575}, {width:844,height:390}, {width:390,height:844}]) {
+    await resizeAndWaitForFrame(size, "email-field");
     assert.equal(await field.evaluate((el, original) => el === original && document.activeElement === el, initialField), true);
     assert.equal(await field.inputValue(), "手机中文输入");
     assert.equal(frame.width,size.width);
@@ -412,11 +415,11 @@ try {
   await ready();
   assert.equal(await field.count(), 0);
   assert.equal(actions.filter(a => a.text === "synthetic password").length, 0);
-  await page.setViewportSize({width:844,height:390});
-  await page.waitForFunction(() => !document.querySelector('button[aria-label="重新加载网页"]').disabled);
-  for (let i=0; i<40 && !actions.some(a => a.type === "resize" && a.width > 600); i++) await page.waitForTimeout(100);
-  assert.ok(actions.some(a => a.type === "resize" && a.width > 600));
-  await ready();
+  // The earlier keyboard test already rotated once. Its resize request
+  // cannot make a drag safe on this new landscape surface.
+  const rotationStart = actions.length;
+  await resizeAndWaitForFrame({width:844,height:390});
+  assert.ok(actions.slice(rotationStart).some(a => a.type === "resize" && a.width > 600));
   const before = await imageView.boundingBox();
   const xy = {x:before.x+before.width/2, y:before.y+before.height*.7};
   await page.mouse.move(xy.x,xy.y);
