@@ -62,6 +62,8 @@ public final class MainActivity extends Activity {
     private ConnectedDevice activeDevice;
     private boolean viewingWorkspace;
     private boolean openArchivedAfterConnect;
+    // The workspace to return to when settings were opened from inside it.
+    private ConnectedDevice settingsReturn;
     private static final class ConnectedDevice {
         final String id;
         final String hostKey;
@@ -370,6 +372,7 @@ public final class MainActivity extends Activity {
         return img;
     }
     private void showSetup() {
+        settingsReturn = null;
         workspaceRevision++;
         viewingWorkspace = false;
         syncNotifications();
@@ -577,7 +580,7 @@ public final class MainActivity extends Activity {
     private static final String[] THEMES = {"system", "light", "dark"};
     private static final int[] THEME_LABELS = {R.string.theme_system, R.string.theme_light, R.string.theme_dark};
     private void showSettings(boolean focusTheme) {
-        settingsPage(Page.SETTINGS, getString(R.string.settings), this::showSetup);
+        settingsPage(Page.SETTINGS, getString(R.string.settings), this::leaveSettings);
         label(getString(R.string.appearance), 14);
         int index = java.util.Arrays.asList(THEMES).indexOf(themeMode());
         LinearLayout options = column();
@@ -609,6 +612,27 @@ public final class MainActivity extends Activity {
         row(getString(R.string.check_updates_version, updates.currentVersion()), v -> updates.check(true));
         statusView();
         if (focusTheme) chooser.requestFocus();
+    }
+
+    private void openWorkspaceSettings(ConnectedDevice source) {
+        settingsReturn = source;
+        workspaceRevision++;
+        viewingWorkspace = false;
+        syncNotifications();
+        source.view.onPause();
+        showSettings(false);
+    }
+
+    private void leaveSettings() {
+        ConnectedDevice target = settingsReturn;
+        if (target != null && connections.containsValue(target)) {
+            page = Page.HOME;
+            enterDevice(target);
+            return;
+        }
+        showSetup();
+        // The connection expired while settings were open.
+        if (target != null) connect(false, target, null);
     }
 
     private boolean hasNotificationPermission() {
@@ -1005,6 +1029,7 @@ public final class MainActivity extends Activity {
                 item.put("id", connected.id); item.put("name", connected.name); devices.put(item);
             }
             state.put("current", current.id); state.put("devices", devices);
+            state.put("settings", true);
         } catch (org.json.JSONException impossible) {throw new IllegalStateException(impossible);}
         return state;
     }
@@ -1048,6 +1073,7 @@ public final class MainActivity extends Activity {
             }
             if (!viewingWorkspace || source != activeDevice) return;
             if ("home".equals(action)) showSetup();
+            else if ("settings".equals(action)) openWorkspaceSettings(source);
         } catch (org.json.JSONException ignored) {}
     }
     private void createBrowser(ConnectedDevice connected) {
@@ -1117,7 +1143,9 @@ public final class MainActivity extends Activity {
         view.loadUrl(launch.toString());
     }
     private void openArchivedSessions() {
-        if (activeDevice != null && connections.containsValue(activeDevice)) {
+        if (settingsReturn != null && !connections.containsValue(settingsReturn)) {
+            connect(true, settingsReturn, null);
+        } else if (activeDevice != null && connections.containsValue(activeDevice)) {
             enterDevice(activeDevice);
             browser.evaluateJavascript("window.dispatchEvent(new Event('cage-open-archives'))", null);
         } else {
@@ -1126,6 +1154,7 @@ public final class MainActivity extends Activity {
     }
     private void enterDevice(ConnectedDevice selected) {
         if (!connections.containsValue(selected)) return;
+        settingsReturn = null;
         workspaceRevision++;
         if (browser != null && browser != selected.view) browser.onPause();
         activeDevice = selected; browser = selected.view; viewingWorkspace = true;
@@ -1269,6 +1298,7 @@ public final class MainActivity extends Activity {
         else if (viewingWorkspace) showSetup();
         else if (page == Page.CODE) showPair(false);
         else if (page == Page.RELAY || page == Page.HOST || page == Page.NOTIFICATIONS) showSettings(false);
+        else if (page == Page.SETTINGS) leaveSettings();
         else if (page != Page.HOME) showSetup();
         else super.onBackPressed();
     }
