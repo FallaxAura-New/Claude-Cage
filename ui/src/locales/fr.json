@@ -1,4 +1,6 @@
 {
+  "Claude Code 已退出，原终端仍在运行。请在电脑上检查登录状态，关闭该终端后再连接。": "Claude Code s’est arrêté, mais le terminal d’origine est toujours ouvert. Vérifiez sur votre ordinateur que vous êtes connecté, fermez ce terminal, puis reconnectez-vous.",
+  "请先在电脑上为此账号授权 Claude Code，再打开会话。": "Autorisez d’abord Claude Code pour ce compte sur votre ordinateur, puis ouvrez la session.",
   "app.version.certificate": "Impossible de vérifier la version de l’application. Le certificat du serveur est invalide. Vérifiez l’heure et le proxy sans désactiver la validation.",
   "app.version.forbidden": "Impossible de vérifier la version de l’application. Le serveur a refusé l’accès (HTTP 403). Vérifiez le proxy.",
   "app.version.timeout": "Impossible de vérifier la version de l’application. Le délai est dépassé. Le téléchargement du paquet n’a pas commencé. Réessayez plus tard.",

@@ -1,4 +1,6 @@
 {
+  "Claude Code 已退出，原终端仍在运行。请在电脑上检查登录状态，关闭该终端后再连接。": "Claude Code wuu xirmay, laakiin terminaalkii hore weli wuu shaqaynayaa. Kombiyuutarka ka hubi inaad gashay akoonkaaga, xir terminaalkaas oo mar kale ku xidh.",
+  "请先在电脑上为此账号授权 Claude Code，再打开会话。": "Marka hore kombiyuutarkaaga uga oggolow Claude Code koontadan, ka dibna fur fadhiga.",
   "app.version.certificate": "Lama hubin karin nooca abka kombiyuutarka. Shahaadada adeegaha lama xaqiijin. Hubi saacadda kombiyuutarka iyo dejimaha wakiilka adigoon damin xaqiijinta.",
   "app.version.forbidden": "Lama hubin karin nooca abka kombiyuutarka. Adeeguhu wuu diiday gelitaanka (HTTP 403). Hubi wakiilka.",
   "app.version.timeout": "Lama hubin karin nooca abka kombiyuutarka. Waqtigii sugitaanka ayaa dhammaaday. Soo dejinta xirmada rakibiddu ma bilaaban. Mar kale isku day goor dambe.",
