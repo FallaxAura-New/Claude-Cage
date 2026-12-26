@@ -2895,7 +2895,7 @@ function App() {
                       : "")} />
               </span>
               {status.job?.log && (
-                <button title={tr("操作详情")} onClick={() => setDetails(true)}>
+                <button aria-label={tr("操作详情")} onClick={() => setDetails(true)}>
                   <MoreHorizontal size={15} />
                 </button>
               )}
