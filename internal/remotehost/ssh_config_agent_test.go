@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -51,9 +53,14 @@ func TestSSHConfigImportedHostAuthenticatesWithLocalAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sshListener.Close() })
-	serverErrors := make(chan error, 3)
+	options := []string{"", ` IdentityAgent "` + agentPath + "\"\n", " IdentityAgent SSH_AUTH_SOCK\n"}
+	if runtime.GOOS != "windows" {
+		t.Setenv("HOME", filepath.Dir(agentPath))
+		options = append(options, " IdentityAgent \"~/"+filepath.Base(agentPath)+"\"\n")
+	}
+	serverErrors := make(chan error, len(options))
 	go func() {
-		for range 3 {
+		for range options {
 			conn, err := sshListener.Accept()
 			if err != nil {
 				serverErrors <- err
@@ -69,10 +76,14 @@ func TestSSHConfigImportedHostAuthenticatesWithLocalAgent(t *testing.T) {
 			serverErrors <- err
 		}
 	}()
-	for _, option := range []string{"", ` IdentityAgent "` + agentPath + "\"\n", " IdentityAgent SSH_AUTH_SOCK\n"} {
+	for _, option := range options {
 		preview, err := parseSSHConfig(strings.NewReader("Host fixture\n IdentityFile C:/NEVER_OPEN\n UseKeychain yes\n AddKeysToAgent yes\n"+option), "user")
 		if err != nil || len(preview.Hosts) != 1 {
 			t.Fatalf("preview: %+v %v", preview, err)
+		}
+		if strings.Contains(option, "~/") {
+			// A missing path would silently fall back to SSH_AUTH_SOCK.
+			t.Setenv("SSH_AUTH_SOCK", "")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		method, cleanup, err := authentication(ctx, preview.Hosts[0], ConnectSecrets{})
