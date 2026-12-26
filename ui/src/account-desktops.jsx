@@ -4,7 +4,6 @@ import { anonymousDesktop, desktopRowLabel, originalDesktop } from "./account-pr
 import {
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   Monitor,
   Columns2,
   Power,
@@ -25,8 +24,8 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { guestKeys } from "./guest-keys.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
-import { followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
-import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
+import { workbenchHasFocus, followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
+import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
@@ -35,14 +34,11 @@ import {
   desktopInstances,
   desktopMergeNoticeTarget,
   desktopTitle as title,
-  desktopToolbarStorageKey,
   flatDesktopTooltip,
   hasDefaultDesktop,
   isMultiDesktopMode,
   showDefaultDesktop,
   pasteActiveDesktopPane,
-  readDesktopToolbarCollapsed,
-  saveDesktopToolbarCollapsed,
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 
@@ -52,10 +48,7 @@ import { closestSplitEdge, terminalGeometry } from "./terminal-splits.mjs";
 import { SplitDivider, useSplitSize } from "./terminal-split-view";
 
 const entry = (id) => "/desktop-instances/" + id;
-const toolbarKey = (id) => desktopToolbarStorageKey(id, clientStorageKey);
-// Focus that lands on a toolbar toggle stays there instead of jumping back
-// into the remote display, like focus in the workbench chrome.
-const keepsFocus = ".chrome, .desktop-tabs, .desktop-toolbar-toggle, .terminal-divider, [data-browser-dialog]";
+const keepsFocus = ".chrome, .desktop-tabs, .terminal-divider, [data-browser-dialog]";
 
 function DesktopAccountLabel({ account }) {
   return <>
@@ -542,12 +535,12 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
 function desktopDrop(model, id, { clientX: x, clientY: y }) {
   const hit = document.elementFromPoint(x, y);
   const pane = hit?.closest("[data-desktop-group]");
-  if (!pane || hit.closest(".desktop-toolbar-toggle")) return null;
+  if (!pane) return null;
   const key = pane.dataset.desktopGroup;
   const group = model.layout.groups.find(item => item.key === key);
   if (!group) return null;
   const local = group.tabs.some(tab => tab.id === id);
-  if (hit.closest("header")) {
+  if (hit.closest(".desktop-tabs:not(.desktop-drawer), .pane-tabs")) {
     const tab = hit.closest("[data-desktop-tab]");
     if (!tab) return local && group.tabs.at(-1).id === id ? null : { key };
     const { left, width } = tab.getBoundingClientRect();
@@ -556,7 +549,7 @@ function desktopDrop(model, id, { clientX: x, clientY: y }) {
   }
   if (local && group.tabs.length === 1) return null;
   const box = pane.getBoundingClientRect();
-  const top = pane.querySelector(":scope > header")?.getBoundingClientRect().bottom ?? box.top;
+  const top = pane.querySelector(":scope > .desktop-tabs:not(.desktop-drawer)")?.getBoundingClientRect().bottom ?? box.top;
   const [side, distance] = closestSplitEdge({ left: box.left, width: box.width, top, height: box.bottom - top }, x, y);
   if (distance < 0.3) return { key, side };
   return local ? null : { key };
@@ -583,38 +576,71 @@ function desktopDrag(model, find, disabled) {
   };
 }
 
+// A lone tab floats over the display. Keep the handle mounted when the
+// pointer enters it so a pull never lands on the remote app underneath.
+function DesktopDrawer({ account, children }) {
+  const tr = useTranslation();
+  const drawer = useRef(null);
+  const handle = useRef(null);
+  const pull = useRef(null);
+  const [mode, setMode] = useState("");
+  const open = Boolean(mode);
+  useEffect(() => {
+    if (!open) return;
+    const outside = event => {
+      if (!drawer.current?.contains(event.target)) setMode("");
+    };
+    const dismiss = () => setMode("");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [open]);
+  return <header className="desktop-tabs desktop-drawer" ref={drawer} data-open={open}
+    onPointerLeave={event => {
+      if (event.pointerType === "mouse" && !event.currentTarget.querySelector(":focus-visible")) setMode("");
+    }}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !open) return;
+      event.preventDefault();
+      handle.current.focus();
+      setMode("");
+    }}>
+    <button className="desktop-tab-handle" type="button" ref={handle} aria-expanded={open}
+      aria-label={tr(open ? "收起 {0} 的工具栏" : "展开 {0} 的工具栏", title(account))}
+      onPointerEnter={event => {
+        if (event.pointerType === "mouse" && !event.buttons && !open) setMode("hover");
+      }}
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pull.current = { y: event.clientY, moved: false };
+      }}
+      onPointerMove={event => {
+        if (!pull.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const distance = event.clientY - pull.current.y;
+        if (Math.abs(distance) < 4) return;
+        pull.current.moved = true;
+        setMode(distance > 0 ? "open" : "");
+      }}
+      onPointerCancel={() => setMode("")}
+      onClick={event => {
+        if (!event.detail || !pull.current?.moved) setMode(mode === "open" ? "" : "open");
+      }}
+    />
+    {open && children}
+  </header>;
+}
+
 function DesktopFrame({ account, group, model, bounds, background, focused, onFocus, children }) {
   const tr = useTranslation();
-  const [folded, setFolded] = useState(() => model && readDesktopToolbarCollapsed(toolbarKey(account.id)));
-  const toggle = useRef(null);
-  const refocus = useRef(false);
   const showTabs = group && model.hasTabs && (!model.isBrowser(account) || group.tabs.length > 1);
-  // A split always exposes every tab, even if its owner folded the
-  // toolbar while working alone. Restore that preference on return.
-  const canFold = showTabs && model.layout.groups.length === 1 && group.tabs.length === 1;
-  const collapsed = canFold && folded;
-  useEffect(() => {
-    if (refocus.current) toggle.current?.focus();
-    refocus.current = false;
-  }, [collapsed]);
-  const foldButton = canFold && <button type="button" ref={toggle} aria-expanded={!collapsed}
-    className="icon-button desktop-toolbar-toggle"
-    aria-label={tr(collapsed ? "展开 {0} 的工具栏" : "收起 {0} 的工具栏", title(account))}
-    onClick={() => {
-      refocus.current = document.activeElement === toggle.current;
-      saveDesktopToolbarCollapsed(toolbarKey(account.id), !collapsed);
-      setFolded(!collapsed);
-    }}>
-    {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-  </button>;
   const find = id => group.tabs.find(tab => tab.id === id);
-  return <section className={["account-desktop-pane", account.id === "default" && "split-default-pane",
-    collapsed && "desktop-toolbar-collapsed"].filter(Boolean).join(" ")}
-    style={bounds} hidden={background} id={"desktop-pane-" + account.id}
-    data-desktop-group={group?.key} aria-label={title(account)} data-focused={focused}
-    onPointerDownCapture={onFocus} onFocusCapture={onFocus}>
-    {showTabs && !collapsed && <header className="desktop-tabs">
-      <PaneTabs tabs={group.tabs} active={account.id} title={title} label={"Claude Desktop · " + tr("标签页")}
+  const tabs = showTabs && <PaneTabs tabs={group.tabs} active={account.id} title={title} label={"Claude Desktop · " + tr("标签页")}
         dragOptions={desktopDrag(model, find)} insertion={model.preview}
         onSelect={(id, pointer) => model.selectTab(find(id), pointer)}
         onReorder={(id, to, after) => model.move(find(id), { key: group.key, to, after }, true)}
@@ -624,11 +650,15 @@ function DesktopFrame({ account, group, model, bounds, background, focused, onFo
             aria-label={tr("关闭标签") + " · " + title(tab)} onClick={() => model.hidePane(tab.id)}>
             <X size={14} aria-hidden="true" />
           </button>
-        </div>} />
-      {foldButton}
-    </header>}
+        </div>} />;
+  return <section className={"account-desktop-pane" + (account.id === "default" ? " split-default-pane" : "")}
+    style={bounds} hidden={background} id={"desktop-pane-" + account.id}
+    data-desktop-group={group?.key} aria-label={title(account)} data-focused={focused}
+    onPointerDownCapture={onFocus} onFocusCapture={onFocus}>
+    {showTabs && (group.tabs.length === 1
+      ? <DesktopDrawer account={account}>{tabs}</DesktopDrawer>
+      : <header className="desktop-tabs">{tabs}</header>)}
     {children}
-    {collapsed && <div className="desktop-toolbar-rail">{foldButton}</div>}
   </section>;
 }
 
@@ -722,7 +752,7 @@ export function DesktopPane({
   useEffect(() => {
     if (focused && screenVisible && connected) {
       const timer = setTimeout(() => {
-        if (!document.activeElement?.closest(keepsFocus)) rfb.current?.focus();
+        if (!workbenchHasFocus()) rfb.current?.focus();
       }, 80);
       return () => clearTimeout(timer);
     }
@@ -907,7 +937,7 @@ export function DesktopPane({
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
           );
-          if (valid() && !document.activeElement?.closest(keepsFocus)) {
+          if (valid() && !workbenchHasFocus()) {
             client.focus();
           }
         });

@@ -143,7 +143,7 @@ try {
     const screen = region.locator(".account-desktop-screen");
     assert.deepEqual(await screen.boundingBox(), await region.boundingBox(),
       "the browser occupies its whole pane, even during login");
-    assert.equal(await region.locator("header, .desktop-toolbar-rail").count(), 0);
+    assert.equal(await region.locator("header, .desktop-tab-handle").count(), 0);
   }
   await checkBrowserArea(pane);
   const dropdown = navigation.getByRole("button", { name: "浏览器", exact: true });
@@ -247,6 +247,7 @@ try {
   await checkBrowserArea(pane);
   // Only the actual browser stays headerless. Desktop needs a draggable tab
   // even when it shares a browser profile or previously hid its toolbar.
+  await otherPane.getByRole("button", { name: /展开.*个人.*工具栏/ }).hover();
   await otherPane.getByRole("tab", { name: "#02 个人" }).waitFor();
   await choose("退出分屏", "#02 个人");
   await otherPane.waitFor({ state: "hidden" });

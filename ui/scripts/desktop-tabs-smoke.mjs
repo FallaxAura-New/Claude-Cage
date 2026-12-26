@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createWorkbench } from "./workbench-fixture.mjs";
 import { startDisplay } from "./rfb-wire-fixture.mjs";
 
-const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198");
+const display = await startDisplay(process.env.CAGE_UI_URL || "http://127.0.0.1:5198", { frameInterval: 300 });
 const instances = ["default", "1234567890abcdef12345678", "1234567890abcdef12345679", "1234567890abcdef1234567a"]
   .map((id, i) => ({ id, label: ["设计", "开发", "测试", "文档"][i], number: i + 1,
     account_id: String(i + 1).repeat(24), running: true, generation: 1, browser_profile: i > 0 }));
@@ -31,7 +31,7 @@ const { page, browser, errors } = await createWorkbench({
   },
 });
 try {
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(15000);
   const nav = page.getByRole("navigation", { name: "主导航" });
   await nav.getByRole("button", { name: "Claude Desktop", exact: true }).click();
   const row = i => nav.locator(".account-desktop-nav:not(.browser-nav) .account-desktop-list .sidebar-link").nth(i);
@@ -42,8 +42,13 @@ try {
   await nav.getByRole("group", { name: /开发 的操作/ }).getByRole("button", { name: "并排打开" }).click();
   await pane(1).locator("canvas").waitFor();
   await pane(1).locator(".account-desktop-message").waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".account-desktop-pane:visible > header").count(), 2,
-    "both Desktop instances need a header even with a browser profile");
+  const handle = i => pane(i).locator(".desktop-tab-handle");
+  const screen = i => pane(i).locator(i ? ".account-desktop-screen" : ".claude-desktop-view");
+  for (const i of [0, 1]) {
+    assert.deepEqual(await screen(i).boundingBox(), await pane(i).boundingBox(),
+      "a single tab should not use a row or a side rail, even with a browser profile");
+    assert.equal(await handle(i).getAttribute("aria-expanded"), "false");
+  }
   const tab = i => page.getByRole("tab", { name: new RegExp(instances[i].label) });
   const close = i => page.getByRole("button", { name: new RegExp("关闭标签.*" + instances[i].label) });
   const visible = page.locator(".account-desktop-pane:visible");
@@ -74,6 +79,35 @@ try {
   const capture = async name => {
     if (process.env.CAGE_TEST_CAPTURE) await page.screenshot({ path: process.env.CAGE_TEST_CAPTURE + name + ".png" });
   };
+  const reveal = async i => {
+    await handle(i).hover();
+    await tab(i).waitFor();
+  };
+  await capture("collapsed");
+  const canvas = await pane(1).locator("canvas").elementHandle();
+  await reveal(1);
+  assert.equal(await tab(0).count(), 0);
+  await capture("expanded");
+  assert.deepEqual(await screen(1).boundingBox(), await pane(1).boundingBox());
+  await screen(1).hover();
+  await tab(1).waitFor({ state: "hidden" });
+  await handle(1).click();
+  await tab(1).waitFor();
+  await handle(1).click();
+  await tab(1).waitFor({ state: "hidden" });
+  const pull = await handle(1).boundingBox();
+  await page.mouse.move(pull.x + pull.width / 2, pull.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(pull.x + pull.width / 2, pull.y + 30, { steps: 4 });
+  await page.mouse.up();
+  await tab(1).waitFor();
+  await screen(1).hover();
+  await tab(1).waitFor({ state: "hidden" });
+  assert.ok(await canvas.isVisible(), "revealing a tab must keep the display connected");
+  await handle(0).press("Enter");
+  await tab(0).press("Escape");
+  await tab(0).waitFor({ state: "hidden" });
+  assert.ok(await handle(0).evaluate(button => button === document.activeElement));
   await drag(row(2), 1, .5, .9, true);
   assert.ok(!starts.includes(instances[2].id), "canceling a preview started the instance");
   await drag(row(2), 1, .5, .9);
@@ -93,12 +127,14 @@ try {
     window.dispatchEvent(new StorageEvent("storage", { key: "cage-hide-claude-account-names" }));
   }, value);
   await mask(true);
+  await handle(2).hover();
   await pane(2).getByRole("tab", { name: /Claude 账号/ }).waitFor();
   assert.doesNotMatch(await page.locator(".desktop-canvas").innerHTML(), /设计|开发|测试|文档/);
   await mask(false);
-  await tab(3).waitFor();
+  await reveal(3);
   await place(tab(3), 3, 2, .95, .5);
   assert.ok(await original.isVisible(), "moving another tab remounted the canvas");
+  await reveal(3);
   await place(tab(3), 3, 2, .5, .5);
   assert.equal(await visible.count(), 3);
   await capture("group");
@@ -115,10 +151,12 @@ try {
   await pane(2).waitFor();
   await page.waitForFunction(() => document.activeElement?.matches('[role="tab"][aria-selected="true"]'));
   await place(tab(3), 3, 2, .1, .5);
+  await reveal(3);
   await close(3).hover();
   await page.getByRole("tooltip").filter({ hasText: "关闭标签" }).waitFor();
   await close(3).click();
   await pane(3).waitFor({ state: "hidden" });
+  await reveal(2);
   await place(tab(2), 2, 1, .9, .5);
   const widths = await visible.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().width));
   assert.equal(widths.length, 3);
@@ -134,20 +172,21 @@ try {
   await page.mouse.move(grip.x - 35, grip.y + 50, { steps: 4 });
   await page.mouse.up();
   await page.waitForFunction(width => document.getElementById("desktop-pane-default").getBoundingClientRect().width < width, before.width);
+  await reveal(1);
   await place(tab(1), 1, 0, .5, .9);
+  await reveal(2);
   await place(tab(2), 2, 1, .5, .9);
   const heights = await visible.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
   assert.equal(heights.length, 3);
   assert.ok(Math.max(...heights) - Math.min(...heights) < 6);
   await capture("rows");
+  await reveal(1);
   await close(1).click();
+  await handle(2).press("Enter");
   await tab(2).press(process.env.CAGE_TEST_BROWSER === "webkit" ? "Alt+Tab" : "Tab");
   await page.getByRole("tooltip").filter({ hasText: "关闭标签" }).waitFor();
   await close(2).press("Enter");
-  const first = await pane(0).locator("canvas").elementHandle();
-  await pane(0).getByRole("button", { name: /收起.*工具栏/ }).click();
-  await pane(0).getByRole("button", { name: /展开.*工具栏/ }).click();
-  assert.ok(await first.isVisible(), "folding a toolbar reconnected the display");
+  await reveal(0);
   await close(0).click();
   await visible.waitFor({state: "hidden"});
   await row(3).click();

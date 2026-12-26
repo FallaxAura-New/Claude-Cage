@@ -27,7 +27,7 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { desktopTextInput } from "./desktop-text-input.mjs";
 import { useWindowVisibility } from "./window-visibility";
 import { DisplaySizeWarning } from "./display-size-warning";
-import { followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
+import { workbenchHasFocus, followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
 import { guestKeys } from "./guest-keys.mjs";
 import { RefreshCw, Clipboard, ArrowUpRight } from "lucide-react";
 import { PausedSession } from "./paused-session";
@@ -234,7 +234,7 @@ export const RemoteView = forwardRef(function RemoteView(
             onStatus: (t) => current.current.onStatus(t),
             onFallback: (...args) => current.current.onFallback(...args),
           });
-          if (current.current.visible && !document.activeElement?.closest(".chrome")) client.focus();
+          if (current.current.visible && !workbenchHasFocus()) client.focus();
         });
         client.addEventListener("disconnect", () => {
           desktopChannel?.dispose();
@@ -270,7 +270,7 @@ export const RemoteView = forwardRef(function RemoteView(
   }, [attempt, streamWanted, desktop]);
   useEffect(() => {
     if (focused && screenVisible && connection === "connected") {
-      const t = setTimeout(() => { if (!document.activeElement?.closest(".chrome")) rfb.current?.focus(); }, 80);
+      const t = setTimeout(() => { if (!workbenchHasFocus()) rfb.current?.focus(); }, 80);
       return () => clearTimeout(t);
     }
   }, [focused, screenVisible, connection]);

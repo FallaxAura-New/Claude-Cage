@@ -5,60 +5,36 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const { CAGE_BROWSER_TEST_PLAYWRIGHT, CAGE_BROWSER_TEST_CHROMIUM } = process.env;
 const css = (name) => fileURLToPath(new URL(`../src/${name}`, import.meta.url));
 
-// Mirrors the markup DesktopPane renders for a numbered account Desktop.
-const pane = (collapsed, rtl = false) => `
-  <style>body { margin: 0; height: 100vh; } .account-desktop-shell { height: 100vh; }</style>
-  <div dir="${rtl ? "rtl" : "ltr"}" class="account-desktop-shell">
-    <div class="account-desktop-panes">
-      <section class="account-desktop-pane ${collapsed ? "desktop-toolbar-collapsed" : ""}">
-        ${collapsed ? "" : `<header class="desktop-tabs">
-          <div class="pane-tabs"><div class="desktop-tab"><button role="tab">#01 Work</button></div></div>
-          <button class="icon-button desktop-toolbar-toggle" aria-label="Collapse">^</button>
-        </header>`}
-        <div class="account-desktop-screen"></div>
-        ${collapsed ? `<div class="desktop-toolbar-rail">
-          <button class="icon-button desktop-toolbar-toggle" aria-label="Expand">v</button>
-        </div>` : ""}
-      </section>
-    </div>
-  </div>`;
-
-test("a collapsed numbered Desktop toolbar gives the display the full height beside a rail (#1529)", {
+// The real workbench interactions are exercised by desktop-tabs-smoke.mjs.
+// Stress the CSS at the minimum split width with an unbroken account name.
+test("the Desktop handle and floating tab fit a narrow pane in either direction", {
   skip: !CAGE_BROWSER_TEST_PLAYWRIGHT || !CAGE_BROWSER_TEST_CHROMIUM,
 }, async (t) => {
   const { chromium } = await import(pathToFileURL(CAGE_BROWSER_TEST_PLAYWRIGHT));
   const browser = await chromium.launch({ executablePath: CAGE_BROWSER_TEST_CHROMIUM });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
-  const load = async (html) => {
-    await page.setContent(html);
+  const page = await browser.newPage({ viewport: { width: 220, height: 160 } });
+  for (const dir of ["ltr", "rtl"]) {
+    await page.setContent(`<section dir="${dir}" class="account-desktop-pane" style="position:absolute;inset:0">
+      <header class="desktop-tabs desktop-drawer" data-open="true">
+        <button class="desktop-tab-handle"></button>
+        <div class="pane-tabs"><div class="desktop-tab">
+          <button role="tab"><span class="account-desktop-label">${"long".repeat(30)}</span></button>
+          <button class="icon-button desktop-tab-close">×</button>
+        </div></div>
+      </header>
+      <div class="account-desktop-screen"></div>
+    </section>`);
     await page.addStyleTag({ path: css("style.css") });
     await page.addStyleTag({ path: css("claude-desktop.css") });
-  };
-
-  await load(pane(false));
-  const expanded = await page.locator(".account-desktop-screen").boundingBox();
-  const header = await page.locator("header").boundingBox();
-  assert.ok(header.height > 0 && expanded.y >= header.height, "the expanded toolbar sits above the display");
-  const toggle = await page.getByRole("button", { name: "Collapse" }).boundingBox();
-  assert.ok(toggle.x + toggle.width <= 960, "the collapse toggle stays inside the header");
-
-  for (const rtl of [false, true]) {
-    await load(pane(true, rtl));
     const screen = await page.locator(".account-desktop-screen").boundingBox();
-    const rail = await page.locator(".desktop-toolbar-rail").boundingBox();
-    const restore = await page.getByRole("button", { name: "Expand" }).boundingBox();
-    assert.equal(screen.y, 0);
-    assert.equal(screen.height, 640, "the display reclaims the toolbar height");
-    assert.ok(screen.height > expanded.height);
-    assert.ok(rail.width > 0 && rail.width <= 32, `rail is narrow, got ${rail.width}`);
-    // The restore button is outside the remote display, so it never covers
-    // the remote app's menus.
-    const overlaps = restore.x < screen.x + screen.width && screen.x < restore.x + restore.width;
-    assert.equal(overlaps, false, `restore button overlaps the display (rtl=${rtl})`);
-    if (rtl) assert.ok(rail.x < screen.x, "the rail follows the inline end in RTL");
-    else assert.ok(rail.x >= screen.x + screen.width, "the rail sits at the inline end");
-    await page.getByRole("button", { name: "Expand" }).focus();
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Expand");
+    assert.deepEqual(screen, { x: 0, y: 0, width: 220, height: 160 });
+    const grip = await page.locator(".desktop-tab-handle").boundingBox();
+    assert.equal(grip.x + grip.width / 2, screen.width / 2);
+    const close = await page.locator(".desktop-tab-close").boundingBox();
+    assert.ok(close.x >= 0 && close.x + close.width <= screen.width);
+    const label = await page.locator(".account-desktop-label").boundingBox();
+    assert.ok(label.width > 0);
+    assert.ok(dir === "rtl" ? label.x >= close.x + close.width : label.x + label.width <= close.x);
   }
 });
