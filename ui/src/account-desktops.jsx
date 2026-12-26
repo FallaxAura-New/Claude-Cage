@@ -25,6 +25,7 @@ import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
 import { guestKeys } from "./guest-keys.mjs";
 import { DisplaySizeWarning } from "./display-size-warning";
+import { useDisplayRetention } from "./window-visibility";
 import { followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
 import { clientStorageKey, isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
@@ -547,7 +548,10 @@ export function DesktopPane({
   }, [isBrowser, focused, screenVisible]);
   const [sizeError, setSizeError] = useState(false);
   const [connected, setConnected] = useState(false);
-  const streamWanted = screenVisible || (background && connected);
+  const retain = useDisplayRetention({
+    desktop: claudeDesktop && !isBrowser && ready, visible, focused, windowVisible, connected,
+  });
+  const streamWanted = screenVisible || retain || (background && connected);
   const [attempt, retry] = useState(0);
   const failures = useRef(0);
   const frameFallback = useRef(null);
@@ -606,16 +610,18 @@ export function DesktopPane({
     clipboardRef.current?.setVisible(clipboardState.pollingVisible);
   }, [clipboardState.pollingVisible]);
   useEffect(() => {
-    if (background) return;
+    if (background || !screenVisible) return;
     onControl(account.id, {
       focus: () => rfb.current?.focus(),
       edit: (action) => (input.current?.focused() ? input.current.edit(action) : false),
       pasteText: (text) => Boolean(input.current?.paste(text)),
     });
     return () => onControl(account.id, null);
-  }, [account.id, onControl, background]);
+  }, [account.id, onControl, background, screenVisible]);
   useEffect(() => {
-    if (!streamWanted) { setConnected(false); return; }
+    // Retention only keeps an existing stream. Replacing the instance
+    // while hidden must not open its successor until the pane is visible.
+    if (!streamWanted || !screenVisible) { setConnected(false); return; }
     const container = box.current;
     if (!container) return;
     let live = true,
@@ -656,7 +662,7 @@ export function DesktopPane({
           frameFallback.current.generation !== account.generation);
         client = new RFB(container, runtimeSocketURL(path + (reuse ? "/vnc?frames=copy" : "/vnc")), {
           credentials: { password },
-          cagePacedUpdates: paceFrames,
+          cagePacedUpdates: paceFrames || (claudeDesktop && !isRemoteClient()),
           cageWheelDivisor: () => browser_wheel_divisor || 0,
         });
         clearHandshake = limitDisplayHandshake(client);
