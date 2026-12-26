@@ -3874,8 +3874,6 @@
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
   "新名称": "magac cusub",
   "知道了": "Waan fahmay",
-  "收起 {0} 的工具栏": "Laab bar-ka qalabka ee {0}",
-  "展开 {0} 的工具栏": "Balaadhi bar-ka qalabka ee {0}",
   "下载次数": "Soo dejinta",
   "出口网卡": "Kaarka shabakadda ee bixitaanka",
   "自动": "Otomaatig",
@@ -3924,5 +3922,12 @@
   "可重试，已恢复的数据会保留。": "Mar kale isku day. Xogta la soo celiyey way sii jiraysaa.",
   "仅添加账号，保留远端设备和网络。不传代理、项目或磁盘。15 分钟后或断开 SSH 时失效。": "Koontada keliya ayaa lagu darayaa. Qalabka iyo shabakadda seerfarku isma beddelayaan. Wakiilka, mashaariicda iyo diskiga lama dirayo. Wuxuu dhacayaa 15 daqiiqo kadib ama marka SSH go’o.",
   "请只向可信服务器发送登录数据。取消不会撤销网络更改。": "Xogta gelitaanka u dir keliya seerfar aad ku kalsoon tahay. Joojintu ma celinayso isbeddellada shabakadda.",
-  "发送并导入": "Dir oo soo deji"
+  "发送并导入": "Dir oo soo deji",
+  "还原分屏": "Soo celi shaashadda qaybsan",
+  "识别所有分屏": "Aqoonso dhammaan qaybaha",
+  "放大到工作区": "Weynee si ay u buuxiso goobta shaqada",
+  "移出工作区，保持运行": "Qari adigoon joojin",
+  "交换位置": "Isku beddel boosaska",
+  "替换画面": "Beddel muuqaalka",
+  "继续拖动以调整布局": "Sii wad jiidista si aad u habayso qaabka"
 }

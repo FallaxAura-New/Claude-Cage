@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, useCallback, forwardRef, useImperativeHandle } from "react";
+import { createPortal } from "react-dom";
 import { accountNamesHidden, useAccountPrivacy } from "./account-privacy";
 import { anonymousDesktop, desktopRowLabel, originalDesktop } from "./account-privacy-state.mjs";
 import {
@@ -6,6 +7,9 @@ import {
   ChevronRight,
   Monitor,
   Columns2,
+  Maximize,
+  Minimize,
+  ScanSearch,
   Power,
   RefreshCw,
   X,
@@ -42,13 +46,12 @@ import {
   soleDesktopInstance,
 } from "./account-desktop-state.mjs";
 
-import { closeDesktopTab, desktopGroup, emptyLayout, placeDesktop, refreshDesktopLayout, resizeDesktop, selectedDesktop, singleDesktop } from "./desktop-layout.mjs";
-import { PaneTabs, useTabDrag } from "./workspace-tabs";
+import { hideDesktop, emptyLayout, placeDesktop, refreshDesktopLayout, resizeDesktop, singleDesktop } from "./desktop-layout.mjs";
+import { useTabDrag } from "./workspace-tabs";
 import { closestSplitEdge, terminalGeometry } from "./terminal-splits.mjs";
 import { SplitDivider, useSplitSize } from "./terminal-split-view";
 
 const entry = (id) => "/desktop-instances/" + id;
-const keepsFocus = ".chrome, .desktop-tabs, .terminal-divider, [data-browser-dialog]";
 
 function DesktopAccountLabel({ account }) {
   return <>
@@ -75,7 +78,7 @@ function DesktopRowAction({ label, icon: Icon, disabled, className = "", onClick
   );
 }
 
-export function InstanceGroupHeader({ icon: Icon, label, accessibleLabel, expanded, active, onToggle }) {
+export function InstanceGroupHeader({ icon: Icon, label, accessibleLabel, expanded, active, onToggle, children }) {
   return (
     <div className={"account-desktop-row instance-group-header" + (active ? " active" : "")}>
       <button type="button" className="sidebar-link" aria-label={accessibleLabel} aria-expanded={expanded} onClick={onToggle}>
@@ -83,6 +86,7 @@ export function InstanceGroupHeader({ icon: Icon, label, accessibleLabel, expand
         <span className="instance-group-label">{label}</span>
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
+      {children}
     </div>
   );
 }
@@ -95,6 +99,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const [browserWindows, setBrowserWindows] = useState({});
   const [layout, setLayout] = useState(emptyLayout);
   const [preview, setPreview] = useState(null);
+  const [marker, setMarker] = useState(null);
   const isBrowser = pane => pane.browser_only || browserWindows[pane.id];
   const [pending, setPending] = useState("");
   const [installID, setInstallID] = useState("");
@@ -138,7 +143,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       const updated = refreshDesktopLayout(previous, next, viewing);
       if (viewing && !updated.tree) {
         if (next.default_removed) onDefaultRemovedRef.current?.();
-        const mergedToDefault = previous.groups.some(g => next.redirects?.[g.active] === "default");
+        const mergedToDefault = previous.panes.some(p => next.redirects?.[p.id] === "default");
         if (next.default_removed || (previous.tree && !mergedToDefault)) onHideRef.current?.();
       }
       setLayout(old => old === previous ? updated : refreshDesktopLayout(old, next, viewing));
@@ -169,19 +174,10 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     if (expanded || visible) void refresh(true);
     else if (preload) void refresh(true, true);
   }, [expanded, visible, preload, revision, refresh]);
-  // Keyboard selection replaces the old strip with the new display's strip.
-  // Restore focus after React commits it, before remote input can claim it.
-  const keyboardTab = useRef("");
-  useLayoutEffect(() => {
-    if (keyboardTab.current && layout.focus === keyboardTab.current) {
-      document.getElementById("desktop-pane-" + layout.focus)?.querySelector('[role="tab"][aria-selected="true"]')?.focus();
-    }
-  }, [layout]);
   useEffect(() => {
-    if (!pending) keyboardTab.current = "";
-  }, [pending, layout]);
+    if (!visible || !expanded || (marker?.id && !layout.panes.some(p => p.id === marker.id))) setMarker(null);
+  }, [visible, expanded, layout.panes, marker?.id]);
   const focus = id => {
-    if (keyboardTab.current === id) return;
     requestAnimationFrame(() => document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
   };
   function selectBrowser(account) {
@@ -197,8 +193,9 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }
   function hidePane(id) {
     const current = layoutRef.current;
-    if (!desktopGroup(current, id)) return;
-    const next = closeDesktopTab(current, id);
+    if (!current.panes.some(p => p.id === id)) return;
+    setMarker(null);
+    const next = hideDesktop(current, id);
     setLayout(next);
     if (!next.tree) onHide();
     else if (current.focus === id) focus(next.focus);
@@ -220,6 +217,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         }))
       )
         return;
+      setMarker(null);
       setPending(account.id);
       if (unassigned) {
         const registered = await api("/claude-account-browsers", account.id ? { account_id: account.id } : {});
@@ -242,24 +240,23 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         }
       }
       const showAccount = old => {
-        const existing = desktopGroup(old, account.id);
+        const existing = old.panes.some(p => p.id === account.id);
         if (action !== "start") return existing ? placeDesktop(old, account) : singleDesktop(account);
         if (placement === true) {
           const catalog = catalogRef.current;
           const fallback = catalog?.instances?.find(item => item.id === "default") ||
             { id: "default", label: translate("默认 Desktop") };
           const base = old.tree || !hasDefaultDesktop(catalog) ? old : singleDesktop(fallback);
-          const target = desktopGroup(base, base.focus);
-          return placeDesktop(base, account, { key: target?.key, side: account.id === "default" ? "left" : "right" });
+          return placeDesktop(base, account, { key: base.focus, side: account.id === "default" ? "left" : "right" });
         }
-        if (!placement && !existing && old.groups.some(group => isBrowser(selectedDesktop(group)))) {
+        if (!placement && !existing && old.panes.some(isBrowser)) {
           return singleDesktop(account);
         }
         return placeDesktop(old, account, placement || null);
       };
       if (action === "start" && (account.id === "default" ||
           (account.running && !account.browser_profile && installID !== account.id &&
-           (placement || desktopGroup(layoutRef.current, account.id))))) {
+           (placement || layoutRef.current.panes.some(p => p.id === account.id))))) {
         setInstallID("");
         setLayout(showAccount);
         onShow();
@@ -337,21 +334,14 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   const visibleCatalog = useMemo(() => !hideNames || !catalog ? catalog : {
     ...catalog, accounts: catalog.accounts?.map(item => anonymousDesktop(item, tr)), instances: catalog.instances?.map(item => anonymousDesktop(item, tr)),
   }, [catalog, hideNames, tr]);
-  const visibleLayout = useMemo(() => !hideNames ? layout : {
-    ...layout, groups: layout.groups.map(group => ({
-      ...group, tabs: group.tabs.map(item => anonymousDesktop(item, tr)),
-    })),
-  }, [layout, hideNames, tr]);
-  const panes = visibleLayout.groups.map(selectedDesktop);
-  const hasTabs = isMultiDesktopMode(catalog) || layout.groups.length > 1 ||
-    layout.groups[0]?.tabs.length > 1 || panes.some(p => p.id !== "default" && !isBrowser(p));
-  const move = (account, drop, keyboard = false) => {
-    const source = desktopGroup(layout, account.id);
-    if (!source || isBrowser(account) || !account.running && account.id !== "default") {
-      return act(account, "start", drop);
-    }
-    setLayout(old => placeDesktop(old, originalDesktop(account), drop));
-    if (!keyboard) focus(account.id);
+  const panes = useMemo(() => hideNames ? layout.panes.map(p => anonymousDesktop(p, tr)) : layout.panes,
+    [layout.panes, hideNames, tr]);
+  const supportsLayout = isMultiDesktopMode(catalog) || panes.length > 1 || panes.some(p => p.id !== "default" && !isBrowser(p));
+  const zoom = id => {
+    setMarker(null);
+    setLayout(old => old.panes.length > 1 && old.panes.some(p => p.id === id)
+      ? { ...old, focus: id, zoom: !old.zoom || old.focus !== id } : old);
+    focus(id);
   };
   return {
     expanded,
@@ -359,19 +349,29 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
     installID,
     isBrowser,
     panes,
-    layout: visibleLayout,
+    layout: { ...layout, panes },
     activeID: layout.focus || "default",
-    hasTabs,
-    activeTab: hasTabs && panes.some(pane => pane.id === layout.focus && !isBrowser(pane)),
+    supportsLayout,
+    canHide: supportsLayout && panes.some(pane => pane.id === layout.focus && !isBrowser(pane)),
     preview,
     setPreview,
-    move,
-    selectTab(account, pointer) {
-      if (lock.current) return;
-      keyboardTab.current = pointer === false ? account.id : "";
-      return act(account, "start");
+    marker: preview ? null : marker,
+    setMarker,
+    zoom,
+    move(account, drop) {
+      if (drop.zoom) return zoom(account.id);
+      if (drop.key === account.id) {
+        setMarker(null);
+        return;
+      }
+      if (!panes.some(p => p.id === account.id) || isBrowser(account) || (!account.running && account.id !== "default")) {
+        return act(account, "start", drop);
+      }
+      setMarker(null);
+      setLayout(old => placeDesktop(old, originalDesktop(account), drop));
+      focus(account.id);
     },
-    focusPane: id => setLayout(old => old.focus === id || !old.groups.some(g => g.active === id)
+    focusPane: id => setLayout(old => old.focus === id || !old.panes.some(p => p.id === id)
       ? old : { ...old, focus: id }),
     resize: (id, ratio) => setLayout(old => resizeDesktop(old, id, ratio)),
     pending,
@@ -397,9 +397,16 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
   const original = instances.find((a) => a.id === "default");
   const defaultEntry = original || { id: "default", label: tr("默认 Desktop") };
   const isDefaultRunning = Boolean(defaultEntry.running || defaultRunning);
-  const defaultSelected = selected && (!panes.length || panes.some((p) => p.id === "default"));
   const otherInstances = catalog?.supported ? instances.filter((a) => a.id !== "default") : [];
-  const { drag, handlers } = useTabDrag(desktopDrag(model, rowsByID, disabled));
+  const { drag, handlers } = useTabDrag(desktopDrag(model, rowsByID, disabled || !selected));
+  const { marker, setMarker, layout } = model;
+  const identify = id => ({
+    onPointerEnter: e => {
+      if (e.pointerType === "mouse" && !e.buttons && !marker?.pinned) setMarker({ id });
+    },
+    onPointerLeave: () => setMarker(old => old?.pinned ? old : null),
+    onClick: () => setMarker(marker?.pinned && marker.id === id ? null : { id, pinned: true }),
+  });
   function rowsByID(id) { return id === "default" ? defaultEntry : instances.find(item => item.id === id); }
   const focusRowActions = (event) => {
     event.preventDefault();
@@ -464,35 +471,45 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
   const accountOrder = new Map(catalog?.accounts?.map((account, index) => [account.id, index]));
   const position = (item) => accountOrder.get(item.account_id) ?? (item.id === "default" ? -1 : accountOrder.size);
   rows.sort((a, b) => position(a) - position(b));
-  const anyChildActive =
-    (showDefault && defaultSelected) ||
-    otherInstances.some((a) => selected && panes.some((p) => p.id === a.id));
-  const headerSelected = selected && (!expanded || !anyChildActive);
+  const headerSelected = selected && (!expanded || !panes.length);
   return (
-    <div className="account-desktop-nav">
+    <div className="account-desktop-nav" onKeyDown={event => {
+      if (event.key !== "Escape") return;
+      if (marker) setMarker(null);
+      else if (layout.zoom) model.zoom(layout.focus);
+    }}>
       <InstanceGroupHeader icon={Monitor} label="Claude Desktop" expanded={expanded} active={headerSelected}
-        onToggle={model.toggle} />
+        onToggle={model.toggle}>
+        {expanded && selected && panes.length > 1 && (layout.zoom
+          ? <DesktopRowAction icon={Minimize} label={tr("还原分屏")} onClick={() => model.zoom(layout.focus)} />
+          : <DesktopRowAction icon={ScanSearch} label={tr("识别所有分屏")} aria-pressed={!!marker?.pinned && !marker.id}
+              {...identify("")} />)}
+      </InstanceGroupHeader>
+      {drag && <DesktopGhost drag={drag} account={rowsByID(drag.id)} joined={model.preview?.joined} />}
       {expanded && (
         <div className="account-desktop-list">
           {rows.map((a) => {
             const isDefault = a.id === "default";
             const opened = panes.some((p) => p.id === a.id && !model.isBrowser(p));
-            const active = isDefault ? defaultSelected : selected && opened;
+            const shown = selected && opened && model.installID !== a.id && (!layout.zoom || layout.focus === a.id);
+            const active = shown && marker?.id === a.id;
             const running = isDefault ? isDefaultRunning : a.running;
+            const locate = shown && running ? identify(a.id) : {};
             const showBeside = catalog?.supported && !opened && (panes.some(p => p.id !== a.id) || (!panes.length && !isDefault && showDefault));
             const canStop = running && (!isDefault || Boolean(onDefaultStop));
             const status = running ? tr("· 运行中") : tr("· 未启动");
             return (
-              <div className={`account-desktop-row ${active ? "active" : ""}`} key={a.id}>
+              <div className={`account-desktop-row ${active ? "active located" : ""}`} key={a.id}
+                onPointerEnter={locate.onPointerEnter} onPointerLeave={locate.onPointerLeave}>
                 <button
                   type="button"
                   title={isDefault ? title(a) : `${title(a)} ${status}`}
                   aria-label={isDefault ? undefined : `${title(a)} ${pending === a.id ? tr("· 处理中") : status}`}
-                  aria-pressed={active}
+                  aria-pressed={active && !!marker?.pinned}
                   className={"sidebar-link desktop-drag-source" + (drag?.id === a.id ? " dragging" : "")}
                   {...handlers(a)}
                   disabled={Boolean(pending) || disabled}
-                  onClick={() => model.act(a, "start")}
+                  onClick={locate.onClick || (() => selected && opened && layout.zoom ? model.zoom(a.id) : model.act(a, "start"))}
                   onContextMenu={focusRowActions}
                   onKeyDown={(event) => {
                     if (event.key === "F10" && event.shiftKey) focusRowActions(event);
@@ -501,7 +518,7 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                   <DesktopAccountLabel account={a} />
                   {pending === a.id || running ? <span className="account-desktop-status" aria-hidden="true">{pending === a.id ? "…" : "●"}</span> : null}
                 </button>
-                {(showBeside || canStop) && (
+                {(showBeside || canStop || shown) && (
                   <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", title(a))}>
                     {showBeside && (
                       <DesktopRowAction
@@ -511,6 +528,9 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
                         onClick={() => model.act(a, "start", true)}
                       />
                     )}
+                    {shown && panes.length > 1 && !layout.zoom &&
+                      <DesktopRowAction icon={Maximize} label={tr("放大到工作区")} disabled={!!pending} onClick={() => model.zoom(a.id)} />}
+                    {shown && <DesktopRowAction icon={X} label={tr("移出工作区，保持运行")} disabled={!!pending} onClick={() => model.hidePane(a.id)} />}
                     {canStop && (
                       <DesktopRowAction
                         label={tr("关闭")}
@@ -532,154 +552,102 @@ export function DesktopList({ model, disabled, selected, defaultRunning = false,
   );
 }
 
-function desktopDrop(model, id, { clientX: x, clientY: y }) {
-  const hit = document.elementFromPoint(x, y);
-  const pane = hit?.closest("[data-desktop-group]");
-  if (!pane) return null;
-  const key = pane.dataset.desktopGroup;
-  const group = model.layout.groups.find(item => item.key === key);
-  if (!group) return null;
-  const local = group.tabs.some(tab => tab.id === id);
-  if (hit.closest(".desktop-tabs:not(.desktop-drawer), .pane-tabs")) {
-    const tab = hit.closest("[data-desktop-tab]");
-    if (!tab) return local && group.tabs.at(-1).id === id ? null : { key };
-    const { left, width } = tab.getBoundingClientRect();
-    const to = tab.dataset.desktopTab;
-    return to === id ? null : { key, to, after: (x > left + width / 2) !== (document.dir === "rtl") };
-  }
-  if (local && group.tabs.length === 1) return null;
-  const box = pane.getBoundingClientRect();
-  const top = pane.querySelector(":scope > .desktop-tabs:not(.desktop-drawer)")?.getBoundingClientRect().bottom ?? box.top;
-  const [side, distance] = closestSplitEdge({ left: box.left, width: box.width, top, height: box.bottom - top }, x, y);
-  if (distance < 0.3) return { key, side };
-  return local ? null : { key };
+function desktopDrop(id, { clientX: x, clientY: y }) {
+  const zoom = document.querySelector(".desktop-zoom-target")?.getBoundingClientRect();
+  if (zoom && x >= zoom.left && x <= zoom.right && y >= zoom.top && y <= zoom.bottom) return { zoom: true };
+  const pane = document.elementFromPoint(x, y)?.closest("[data-desktop-id]");
+  if (!pane) return {};
+  const key = pane.dataset.desktopId;
+  const [side, distance] = closestSplitEdge(pane.getBoundingClientRect(), x, y);
+  return key !== id && distance < 0.25 ? { key, side } : { key };
 }
 
 function desktopDrag(model, find, disabled) {
   return {
-    enabled: () => !disabled && !model.pending && model.hasTabs,
+    enabled: () => !disabled && !model.pending && model.supportsLayout && !model.layout.zoom,
     clear: () => model.setPreview(null),
     onHover(id, event) {
-      const drop = desktopDrop(model, id, event);
+      const drop = desktopDrop(id, event);
       model.setPreview(old => {
-        if (!drop) return null;
-        return old?.id === id && old.key === drop.key && old.side === drop.side &&
-          old.to === drop.to && old.after === drop.after ? old : { ...drop, id };
+        const joined = drop.key === id || (old?.id === id && old.joined);
+        return old?.id === id && old.key === drop.key && old.side === drop.side && old.zoom === drop.zoom
+          ? old : { ...drop, id, joined };
       });
       return drop;
     },
     onDrop(id, event) {
-      const drop = desktopDrop(model, id, event);
+      const drop = desktopDrop(id, event);
       const account = find(id);
-      if (drop && account && !model.pending) model.move(account, drop);
+      if ((drop.key || drop.zoom) && account && !model.pending && !disabled) model.move(account, drop);
     },
   };
 }
 
-// A lone tab floats over the display. Keep the handle mounted when the
-// pointer enters it so a pull never lands on the remote app underneath.
-function DesktopDrawer({ account, children }) {
-  const tr = useTranslation();
-  const drawer = useRef(null);
-  const handle = useRef(null);
-  const pull = useRef(null);
-  const [mode, setMode] = useState("");
-  const open = Boolean(mode);
-  useEffect(() => {
-    if (!open) return;
-    const outside = event => {
-      if (!drawer.current?.contains(event.target)) setMode("");
-    };
-    const dismiss = () => setMode("");
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    window.addEventListener("blur", dismiss);
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside, true);
-      window.removeEventListener("blur", dismiss);
-    };
-  }, [open]);
-  return <header className="desktop-tabs desktop-drawer" ref={drawer} data-open={open}
-    onPointerLeave={event => {
-      if (event.pointerType === "mouse" && !event.currentTarget.querySelector(":focus-visible")) setMode("");
-    }}
-    onKeyDown={event => {
-      if (event.key !== "Escape" || !open) return;
-      event.preventDefault();
-      handle.current.focus();
-      setMode("");
-    }}>
-    <button className="desktop-tab-handle" type="button" ref={handle} aria-expanded={open}
-      aria-label={tr(open ? "收起 {0} 的工具栏" : "展开 {0} 的工具栏", title(account))}
-      onPointerEnter={event => {
-        if (event.pointerType === "mouse" && !event.buttons && !open) setMode("hover");
-      }}
-      onPointerDown={event => {
-        if (event.button !== 0 || !event.isPrimary) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        pull.current = { y: event.clientY, moved: false };
-      }}
-      onPointerMove={event => {
-        if (!pull.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-        const distance = event.clientY - pull.current.y;
-        if (Math.abs(distance) < 4) return;
-        pull.current.moved = true;
-        setMode(distance > 0 ? "open" : "");
-      }}
-      onPointerCancel={() => setMode("")}
-      onClick={event => {
-        if (!event.detail || !pull.current?.moved) setMode(mode === "open" ? "" : "open");
-      }}
-    />
-    {open && children}
-  </header>;
+// Sample the viewer once on pickup. The thumbnail stays in this window
+// and is discarded with the drag, including Escape and lost capture.
+function DesktopGhost({ drag, account, joined }) {
+  const thumbnail = useRef(null);
+  useLayoutEffect(() => {
+    if (!joined || account?.masked) return;
+    const source = document.getElementById("desktop-pane-" + drag.id)?.querySelector("canvas");
+    const canvas = thumbnail.current;
+    if (!canvas || !source?.width || !source.height) return;
+    canvas.height = Math.min(112, Math.round(160 * source.height / source.width));
+    canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+    canvas.hidden = false;
+  }, [joined, drag.id, account?.masked]);
+  if (!account) return null;
+  return createPortal(<div className="desktop-ghost" aria-hidden="true" style={{
+    left: Math.min(drag.clientX + 14, window.innerWidth - 200),
+    top: Math.min(drag.clientY + 14, window.innerHeight - (joined ? 170 : 48)),
+  }}>
+    <span>{title(account)}</span>
+    {joined && !account.masked && <canvas width={160} ref={thumbnail} hidden />}
+  </div>, document.body);
 }
 
-function DesktopFrame({ account, group, model, bounds, background, focused, onFocus, children }) {
-  const tr = useTranslation();
-  const showTabs = group && model.hasTabs && (!model.isBrowser(account) || group.tabs.length > 1);
-  const find = id => group.tabs.find(tab => tab.id === id);
-  const tabs = showTabs && <PaneTabs tabs={group.tabs} active={account.id} title={title} label={"Claude Desktop · " + tr("标签页")}
-        dragOptions={desktopDrag(model, find)} insertion={model.preview}
-        onSelect={(id, pointer) => model.selectTab(find(id), pointer)}
-        onReorder={(id, to, after) => model.move(find(id), { key: group.key, to, after }, true)}
-        renderTab={(tab, props) => <div className="desktop-tab" data-desktop-tab={tab.id} key={tab.id}>
-          <button {...props} aria-label={title(tab)}><DesktopAccountLabel account={tab} /></button>
-          <button type="button" className="icon-button desktop-tab-close" disabled={Boolean(model.pending)}
-            aria-label={tr("关闭标签") + " · " + title(tab)} onClick={() => model.hidePane(tab.id)}>
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>} />;
+function DesktopFrame({ account, model, bounds, background, focused, onFocus, children }) {
+  const marker = model?.marker;
+  const identified = !background && marker && (!marker.id || marker.id === account.id);
   return <section className={"account-desktop-pane" + (account.id === "default" ? " split-default-pane" : "")}
     style={bounds} hidden={background} id={"desktop-pane-" + account.id}
-    data-desktop-group={group?.key} aria-label={title(account)} data-focused={focused}
-    onPointerDownCapture={onFocus} onFocusCapture={onFocus}>
-    {showTabs && (group.tabs.length === 1
-      ? <DesktopDrawer account={account}>{tabs}</DesktopDrawer>
-      : <header className="desktop-tabs">{tabs}</header>)}
+    data-desktop-id={model && account.id} aria-label={title(account)} data-focused={focused}
+    onPointerDownCapture={event => { model?.setMarker(null); onFocus?.(event); }} onFocusCapture={onFocus}>
     {children}
+    {identified && <div className="desktop-identify" aria-hidden="true" data-single={!!marker.id}>
+      <span><DesktopAccountLabel account={account} /></span>
+    </div>}
   </section>;
 }
 
 function DesktopPreview({ model, size }) {
   const tr = useTranslation();
   const drop = model.preview;
-  if (!drop || drop.to) return null;
+  if (!drop) return null;
   const { layout } = model;
-  const account = desktopGroup(layout, drop.id)?.tabs.find(tab => tab.id === drop.id)
-    || model.catalog?.instances?.find(item => item.id === drop.id);
+  const source = layout.panes.find(p => p.id === drop.id);
+  const account = source || model.catalog?.instances?.find(item => item.id === drop.id);
   if (!account) return null;
-  const next = placeDesktop(layout, account, drop);
-  const geometry = terminalGeometry(next.tree, size.width, size.height);
-  const label = { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[drop.side] || tr("标签页");
-  return next.groups.map(group => {
-    const target = group.active === drop.id;
-    return <div className="desktop-preview" data-target={target} key={group.key}
-      style={geometry.panes.get(group.key)} aria-hidden="true">
-      <span>{target ? label + " · " : ""}{title(selectedDesktop(group))}</span>
-    </div>;
-  });
+  const next = drop.key && drop.key !== drop.id ? placeDesktop(layout, account, drop) : null;
+  const geometry = next && terminalGeometry(next.tree, size.width, size.height);
+  const label = { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[drop.side]
+    || (source ? tr("交换位置") : tr("替换画面"));
+  return <>
+    {source && layout.panes.length > 1 && <div className="desktop-zoom-target" data-target={!!drop.zoom}>
+      <Maximize size={15} />{tr("放大到工作区")}
+    </div>}
+    {drop.zoom && <div className="desktop-preview" style={{ inset: 0 }} data-target="true">
+      <span>{title(account)}</span>
+    </div>}
+    {drop.key === drop.id && <div className="desktop-drag-hint">{tr("继续拖动以调整布局")}</div>}
+    {next?.panes.map(pane => {
+      const target = pane.id === drop.id;
+      return <div className="desktop-preview" data-target={target} key={pane.id}
+        style={geometry.panes.get(pane.id)} aria-hidden="true">
+        <span>{target ? label + " · " : ""}{title(pane)}</span>
+      </div>;
+    })}
+  </>;
 }
 
 // DesktopPane shows one Desktop instance's display. A plugin's desktop
@@ -688,7 +656,7 @@ export function DesktopPane({
   account, isBrowser,
   claudeDesktop = false,
   path: instancePath = entry(account.id),
-  group, model, bounds,
+  model, bounds,
   inputLabel = "Claude Desktop 输入",
   ready = true,
   visible,
@@ -977,7 +945,7 @@ export function DesktopPane({
     };
   }, [account.id, account.generation, account.browser_profile, account.browser_only, streamWanted, attempt, instancePath, claudeDesktop]);
   return (
-    <DesktopFrame account={account} group={group} model={model} bounds={bounds} background={background}
+    <DesktopFrame account={account} model={model} bounds={bounds} background={background}
       focused={focused} onFocus={onFocus}>
       <div className="account-desktop-screen" ref={box} />
       {sizeError && !message && (
@@ -1064,8 +1032,8 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
   const displays = background ? panes : [...panes, ...retainedDisplays];
   const hasDefaultPane = panes.some((pane) => pane.id === "default");
   const { layout, activeID: activePaneID } = model;
-  const split = layout.groups.length > 1;
-  const { viewport, size } = useSplitSize(model.hasTabs);
+  const split = panes.length > 1 && !layout.zoom;
+  const { viewport, size } = useSplitSize(model.supportsLayout);
   const geometry = split ? terminalGeometry(layout.tree, size.width, size.height) : null;
   useEffect(() => {
     if (!split || !visible) return;
@@ -1135,10 +1103,9 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
           minWidth: geometry.minimum.width, minHeight: geometry.minimum.height,
         }}>
           {displays.map((a) => {
-            const group = layout.groups.find(g => g.active === a.id);
-            const hidden = background || retainedDisplays.includes(a);
+            const hidden = background || retainedDisplays.includes(a) || (layout.zoom && a.id !== activePaneID);
             const frame = {
-              account: a, model, group, background: hidden, bounds: geometry?.panes.get(group?.key),
+              account: a, model, background: hidden, bounds: geometry?.panes.get(a.id),
               focused: !hidden && activePaneID === a.id,
               onFocus: () => model.focusPane(a.id),
             };

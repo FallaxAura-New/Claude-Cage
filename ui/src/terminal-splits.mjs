@@ -92,7 +92,10 @@ export function terminalGeometry(tree, width, height) {
     const available = bounds[length] - dividerSize;
     const min = sizes.get(node.first)?.[length] ?? leafMinimum;
     const max = available - (sizes.get(node.second)?.[length] ?? leafMinimum);
-    const first = Math.min(max, Math.max(min, Math.round(available * node.ratio)));
+    // Equal shares include a trailing divider per pane, even at the far
+    // edge. A manually positioned divider uses the actual available length.
+    const ideal = node.ratio == null ? (bounds[length] + dividerSize) * node.share - dividerSize : available * node.ratio;
+    const first = Math.min(max, Math.max(min, Math.round(ideal)));
     dividers.push({ id: node.id, axis: node.axis, first, min, max, available,
       bounds: { ...bounds, [start]: bounds[start] + first, [length]: dividerSize } });
     place(node.first, { ...bounds, [length]: first });

@@ -1890,7 +1890,7 @@ function App() {
           document.dispatchEvent(new Event("cage-close-modal"));
         else if (desktopOpen) {
           if (sendTabCommand("closeTab")) return;
-          if (accountDesktops.activeTab) accountDesktops.hidePane(activeDesktopID);
+          if (accountDesktops.canHide) accountDesktops.hidePane(activeDesktopID);
           else setDesktopOpen(false);
         }
         else if (current) await closeTab(current);
@@ -1956,7 +1956,7 @@ function App() {
     pluginDesktopOpen,
     viewingAccountDesktop,
     activeDesktopID,
-    accountDesktops.activeTab,
+    accountDesktops.canHide,
     terminalChoice,
   ]);
   const project = tr(projectName(contentWorkspace, groups, tr("新项目")));

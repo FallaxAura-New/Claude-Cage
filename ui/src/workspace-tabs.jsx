@@ -158,7 +158,7 @@ export function restoreReorderFocus(button, reveal) {
 // existing paper/selected/muted tokens, 14px type and 8px spacing in both layouts.
 // Only already-open views belong here. Selecting a tab must preserve its
 // page and unsaved edits, including when the project is no longer expanded.
-export function PaneTabs({ tabs, active, label, title, onSelect, onReorder, renderTab, dragOptions, insertion }) {
+export function PaneTabs({ tabs, active, label, title, onSelect, onReorder }) {
   const strip = useRef(null);
   const stripDrop = (id, { clientX, clientY }) => {
     const list = strip.current;
@@ -179,7 +179,6 @@ export function PaneTabs({ tabs, active, label, title, onSelect, onReorder, rend
       const drop = stripDrop(id, event);
       if (drop) onReorder(id, drop.to, drop.after);
     },
-    ...dragOptions,
   });
   // Keep the insertion point under the pointer as offscreen tabs slide in.
   useLayoutEffect(() => {
@@ -219,8 +218,8 @@ export function PaneTabs({ tabs, active, label, title, onSelect, onReorder, rend
       observer.disconnect();
     };
   }, [active, tabs.length]);
-  if (!renderTab && tabs.length < 2) return null;
-  const marker = insertion || drag?.drop;
+  if (tabs.length < 2) return null;
+  const marker = drag?.drop;
   const keydown = (event, index) => {
     const reverse = document.dir === "rtl";
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
@@ -253,7 +252,7 @@ export function PaneTabs({ tabs, active, label, title, onSelect, onReorder, rend
         title: [name, tab.workspace].filter(Boolean).join("\n"),
         onKeyDown: event => keydown(event, index), onClick: () => onSelect(tab.id),
       };
-      return renderTab ? renderTab(tab, props) : <button key={tab.id} {...props}>{name}</button>;
+      return <button key={tab.id} {...props}>{name}</button>;
     })}
   </div>;
 }

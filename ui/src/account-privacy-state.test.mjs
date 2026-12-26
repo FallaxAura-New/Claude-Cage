@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { singleDesktop, placeDesktop, selectedDesktop } from "./desktop-layout.mjs";
+import { singleDesktop, placeDesktop } from "./desktop-layout.mjs";
 import { desktopTitle, reconcileAccountDesktopPanes } from "./account-desktop-state.mjs";
 import {
   accountCaption,
@@ -49,7 +49,7 @@ test("actions started from a masked Desktop keep the stored name", () => {
   // act() places the account in pane state; with the original it is restored
   // as soon as names are shown, without waiting for a catalog refresh.
   const first = singleDesktop({ id: "default", label: "默认 Desktop" });
-  const panes = placeDesktop(first, originalDesktop(masked), { key: first.tree, side: "right" }).groups.map(selectedDesktop);
+  const panes = placeDesktop(first, originalDesktop(masked), { key: first.tree, side: "right" }).panes;
   assert.ok(panes.some((pane) => pane.label === "Personal alias"));
   assert.ok(!panes.some((pane) => pane.masked));
   const catalog = { instances: [stored] };

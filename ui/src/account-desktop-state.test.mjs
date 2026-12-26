@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { closeDesktopTab, placeDesktop, selectedDesktop, singleDesktop } from "./desktop-layout.mjs";
+import { hideDesktop, placeDesktop, singleDesktop } from "./desktop-layout.mjs";
 import test from "node:test";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
@@ -41,9 +41,9 @@ test("mixed split resolves active pane focus and shared clipboard ownership per 
   const first = singleDesktop(defaultDesktop);
   const split = placeDesktop(first, instanceA, { key: first.tree, side: "right" });
   const refocused = placeDesktop(split, defaultDesktop);
-  assert.deepEqual(refocused.groups.map(selectedDesktop), [defaultDesktop, instanceA]);
-  assert.equal(closeDesktopTab(refocused, "default").focus, instanceA.id);
-  assert.equal(closeDesktopTab(split, instanceA.id).focus, "default");
+  assert.deepEqual(refocused.panes, [defaultDesktop, instanceA]);
+  assert.equal(hideDesktop(refocused, "default").focus, instanceA.id);
+  assert.equal(hideDesktop(split, instanceA.id).focus, "default");
   const defaultFocused = refocused.focus !== "default";
   const accountFocused = split.focus !== "default";
   assert.equal(workbenchYieldsClipboard({ accountDesktopShown: defaultFocused }), false);

@@ -3874,8 +3874,6 @@
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
   "新名称": "nuevo nombre",
   "知道了": "Entendido",
-  "收起 {0} 的工具栏": "Contraer la barra de herramientas de {0}",
-  "展开 {0} 的工具栏": "Expandir la barra de herramientas de {0}",
   "下载次数": "Descargas",
   "出口网卡": "Tarjeta de red de salida",
   "自动": "Automático",
@@ -3924,5 +3922,12 @@
   "可重试，已恢复的数据会保留。": "Puedes reintentarlo. Se conservarán los datos restaurados.",
   "仅添加账号，保留远端设备和网络。不传代理、项目或磁盘。15 分钟后或断开 SSH 时失效。": "Solo se añade la cuenta. Se mantienen el dispositivo y la red remotos. No se transfieren el proxy, los proyectos ni el disco. Caduca en 15 minutos o al desconectar SSH.",
   "请只向可信服务器发送登录数据。取消不会撤销网络更改。": "Envía los datos de inicio de sesión solo a servidores de confianza. Cancelar no revierte los cambios de red.",
-  "发送并导入": "Enviar e importar"
+  "发送并导入": "Enviar e importar",
+  "还原分屏": "Restaurar la vista dividida",
+  "识别所有分屏": "Identificar todos los paneles",
+  "放大到工作区": "Ampliar al área de trabajo",
+  "移出工作区，保持运行": "Ocultar sin detener la instancia",
+  "交换位置": "Intercambiar posiciones",
+  "替换画面": "Reemplazar vista",
+  "继续拖动以调整布局": "Sigue arrastrando para ajustar la disposición"
 }
