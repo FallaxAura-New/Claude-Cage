@@ -1164,6 +1164,13 @@
   "新密码（留空保留原密码）": "Nueva contraseña (déjela vacía para mantener la actual)",
   "新建 Claude Code 终端": "Nueva terminal de Claude Code",
   "恢复默认 Desktop": "Restaurar el Desktop predeterminado",
+  "还原分屏": "Restaurar la vista dividida",
+  "识别所有分屏": "Identificar todos los paneles",
+  "放大到工作区": "Ampliar al área de trabajo",
+  "移出工作区，保持运行": "Ocultar sin detener la instancia",
+  "交换位置": "Intercambiar posiciones",
+  "替换画面": "Reemplazar vista",
+  "继续拖动以调整布局": "Sigue arrastrando para ajustar la disposición",
   "旧默认 Desktop 的本机应用资料会归档。恢复后可在电脑上重新登录，再从手机打开默认 Desktop。": "Se archivarán los datos locales del Desktop predeterminado anterior. Inicia sesión de nuevo en el ordenador y ábrelo desde el teléfono.",
   "新建收藏夹": "Nueva carpeta de favoritos",
   "新建收藏夹（可选）": "Nueva carpeta de favoritos (opcional)",
@@ -3930,12 +3937,5 @@
   "临时文件，关闭浏览器前请另存为。": "Archivo temporal. Usa «Guardar como» antes de cerrar el navegador.",
   "请先关闭部分标签页。": "Cierra primero algunas pestañas.",
   "无法打开本机浏览器资料，请检查原目录和访问权限。": "No se pudo abrir el perfil del navegador local. Comprueba la carpeta original y los permisos de acceso.",
-  "内容过长，请分段输入。": "El contenido es demasiado largo. Introdúcelo por partes.",
-  "还原分屏": "Restaurar la vista dividida",
-  "识别所有分屏": "Identificar todos los paneles",
-  "放大到工作区": "Ampliar al área de trabajo",
-  "移出工作区，保持运行": "Ocultar sin detener la instancia",
-  "交换位置": "Intercambiar posiciones",
-  "替换画面": "Reemplazar vista",
-  "继续拖动以调整布局": "Sigue arrastrando para ajustar la disposición"
+  "内容过长，请分段输入。": "El contenido es demasiado largo. Introdúcelo por partes."
 }

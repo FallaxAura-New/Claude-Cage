@@ -1163,6 +1163,13 @@
   "新密码（留空保留原密码）": "Erayga sirta ah ee cusub (madhan uga tag si aad u hayso kii hore)",
   "新建 Claude Code 终端": "Terminal cusub oo Claude Code",
   "恢复默认 Desktop": "Soo celi Desktop-ka caadiga ah",
+  "还原分屏": "Soo celi shaashadda qaybsan",
+  "识别所有分屏": "Aqoonso dhammaan qaybaha",
+  "放大到工作区": "Weynee si ay u buuxiso goobta shaqada",
+  "移出工作区，保持运行": "Qari adigoon joojin",
+  "交换位置": "Isku beddel boosaska",
+  "替换画面": "Beddel muuqaalka",
+  "继续拖动以调整布局": "Sii wad jiidista si aad u habayso qaabka",
   "旧默认 Desktop 的本机应用资料会归档。恢复后可在电脑上重新登录，再从手机打开默认 Desktop。": "Xogta maxalliga ah ee Desktop-kii hore waa la kaydinayaa. Mar kale ka gal kombiyuutarka kadibna ka fur taleefanka.",
   "新建收藏夹": "Gal bookmark cusub",
   "新建收藏夹（可选）": "Gal bookmark cusub (ikhtiyaari)",
@@ -3930,12 +3937,5 @@
   "临时文件，关闭浏览器前请另存为。": "Fayl ku meel gaar ah. Isticmaal “Ku kaydi magac kale” ka hor intaadan xirin biraawsarka.",
   "请先关闭部分标签页。": "Marka hore xidh qaar ka mid ah tabyada.",
   "无法打开本机浏览器资料，请检查原目录和访问权限。": "Lama furi karo xogta biraawsarka kombiyuutarka. Hubi galka asalka ah iyo oggolaanshaha gelitaanka.",
-  "内容过长，请分段输入。": "Qoraalku aad buu u dheer yahay. Qaybo u geli.",
-  "还原分屏": "Soo celi shaashadda qaybsan",
-  "识别所有分屏": "Aqoonso dhammaan qaybaha",
-  "放大到工作区": "Weynee si ay u buuxiso goobta shaqada",
-  "移出工作区，保持运行": "Qari adigoon joojin",
-  "交换位置": "Isku beddel boosaska",
-  "替换画面": "Beddel muuqaalka",
-  "继续拖动以调整布局": "Sii wad jiidista si aad u habayso qaabka"
+  "内容过长，请分段输入。": "Qoraalku aad buu u dheer yahay. Qaybo u geli."
 }
