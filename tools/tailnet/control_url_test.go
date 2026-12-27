@@ -48,6 +48,14 @@ func TestNormalizeControlURL(t *testing.T) {
 func TestControlURLPersistenceIsolationAndFailClosed(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
+	sshConfig := filepath.Join(home, ".ssh", "config")
+	if err := os.MkdirAll(filepath.Dir(sshConfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const existing = "Host personal\n  User example\n"
+	if err := os.WriteFile(sshConfig, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	n, err := newNode(dir)
 	if err != nil {
@@ -64,11 +72,20 @@ func TestControlURLPersistenceIsolationAndFailClosed(t *testing.T) {
 	if err != nil || st.ControlURL != "https://hs-a.example.com:8443" || st.Enabled {
 		t.Fatalf("set server A: %+v %v", st, err)
 	}
-	// Changing control servers also resets SSH routing, even before login.
-	config, err := os.ReadFile(filepath.Join(home, ".ssh", "config"))
-	if err != nil || !strings.Contains(string(config), filepath.ToSlash(filepath.Join(dir, "ssh_config"))) {
-		t.Fatalf("expected SSH include in the isolated home, got %q, %v", config, err)
+	// Changing servers resets SSH routing before login. Later changes must
+	// keep the same single include and preserve existing entries.
+	checkSSHConfig := func() {
+		t.Helper()
+		config, err := os.ReadFile(sshConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "Include \"" + filepath.ToSlash(filepath.Join(dir, "ssh_config")) + "\"\n" + existing
+		if string(config) != want {
+			t.Fatal("control server switches did not preserve SSH settings with one include in the isolated home")
+		}
 	}
+	checkSSHConfig()
 	dirA, err := n.stateDir()
 	if err != nil || !strings.HasPrefix(dirA, filepath.Join(dir, "servers")+string(os.PathSeparator)) {
 		t.Fatalf("server A dir not isolated: %q %v", dirA, err)
@@ -103,6 +120,8 @@ func TestControlURLPersistenceIsolationAndFailClosed(t *testing.T) {
 	if _, err := os.Stat(dirA); err != nil {
 		t.Fatalf("server A state directory was lost: %v", err)
 	}
+
+	checkSSHConfig()
 
 	// Corrupt/non-HTTPS settings.json fails closed rather than falling back to official.
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"enabled":true,"control_url":"http://evil.example"}`), 0600); err != nil {
