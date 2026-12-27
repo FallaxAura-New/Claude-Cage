@@ -210,6 +210,25 @@ try {
   await place(row(1), 1, 3, .5, .5);
   assert.equal(await visible.count(), 1);
   await place(row(3), 3, 1, .92, .5);
+  // #2018: zoom may keep its siblings while the window is visible. Once
+  // the whole window is hidden only the active Desktop gets a grace period.
+  const windowVisible = value => page.evaluate(value => {
+    window.cageWindowVisible = value;
+    window.dispatchEvent(new Event("cage-window-visibility"));
+  }, value);
+  const otherCanvas = pane(1).locator("canvas");
+  await otherCanvas.waitFor();
+  await row(3).hover();
+  await actions(3).getByRole("button", { name: "放大到工作区" }).click();
+  await pane(1).waitFor({ state: "hidden" });
+  const currentCanvas = await pane(3).locator("canvas").elementHandle();
+  await windowVisible(false);
+  await otherCanvas.waitFor({ state: "detached" });
+  await windowVisible(true);
+  assert.ok(await currentCanvas.isVisible(), "returning to the zoomed Desktop replaced its canvas");
+  await restore(3).click();
+  await otherCanvas.waitFor();
+  await pane(1).locator(".account-desktop-message").waitFor({ state: "hidden" });
   await page.evaluate(() => window.cageWorkbenchAction("closeTab"));
   await pane(3).waitFor({ state: "hidden" });
   assert.ok(await pane(1).isVisible());

@@ -710,7 +710,7 @@ export function DesktopPane({
   const retain = useDisplayRetention({
     desktop: claudeDesktop && !isBrowser && ready, visible, focused, windowVisible, connected,
   });
-  const streamWanted = screenVisible || retain || (background && connected);
+  const streamWanted = screenVisible || retain || (windowVisible && background && connected);
   const [attempt, retry] = useState(0);
   const failures = useRef(0);
   const frameFallback = useRef(null);
