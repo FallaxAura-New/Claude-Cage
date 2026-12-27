@@ -29,17 +29,21 @@ import (
 	"time"
 )
 
-// setTestHome isolates the home directory under both conventions: Unix reads
-// HOME, Windows reads USERPROFILE (os.UserHomeDir). Setting only HOME let the
-// Windows tests write SSH config into the real user profile (#2021).
-func setTestHome(t *testing.T, dir string) {
+// os.UserHomeDir uses USERPROFILE on Windows and HOME on Unix. Check the
+// resolved directory before a node can write the developer's SSH config.
+func tempHome(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got, err := os.UserHomeDir(); err != nil || got != home {
+		t.Fatal("test home is not isolated")
+	}
+	return home
 }
 
 func TestBidirectionalSSHAndPersistentIdentity(t *testing.T) {
-	setTestHome(t, t.TempDir())
+	home := tempHome(t)
 	t.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	envknob.SetenvForTest(t, "TS_DEBUG_ALWAYS_USE_DERP", "true")
 	netns.SetEnabled(false)
@@ -143,7 +147,7 @@ func TestBidirectionalSSHAndPersistentIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remoteFile := filepath.ToSlash(filepath.Join(os.Getenv("HOME"), "sftp-check.txt"))
+	remoteFile := filepath.ToSlash(filepath.Join(home, "sftp-check.txt"))
 	file, err := sftpClient.Create(remoteFile)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +253,7 @@ func TestBidirectionalSSHAndPersistentIdentity(t *testing.T) {
 	if _, err = n.run(ctx, request{Action: "add-key", Key: key}); err != nil {
 		t.Fatal(err)
 	}
-	config, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".ssh", "config"))
+	config, _ := os.ReadFile(filepath.Join(home, ".ssh", "config"))
 	if !strings.HasPrefix(string(config), "Include ") {
 		t.Fatal("guest ssh config not installed")
 	}
@@ -285,7 +289,7 @@ type bufferedConnection struct {
 
 func (c *bufferedConnection) Read(b []byte) (int, error) { return c.reader.Read(b) }
 func TestRejectPrivateKeysAndMultipleKeys(t *testing.T) {
-	setTestHome(t, t.TempDir())
+	tempHome(t)
 	n, err := newNode(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +302,7 @@ func TestRejectPrivateKeysAndMultipleKeys(t *testing.T) {
 }
 
 func TestInteractiveAuthorizationFlow(t *testing.T) {
-	setTestHome(t, t.TempDir())
+	home := tempHome(t)
 	t.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	netns.SetEnabled(false)
 	defer netns.SetEnabled(true)
@@ -339,7 +343,7 @@ func TestInteractiveAuthorizationFlow(t *testing.T) {
 		t.Fatalf("login not running: %+v %v", value, err)
 	}
 	// A broken optional SSH configuration must not hide a healthy private network.
-	sshConfig := filepath.Join(os.Getenv("HOME"), ".ssh", "config")
+	sshConfig := filepath.Join(home, ".ssh", "config")
 	if err := os.Remove(sshConfig); err != nil {
 		t.Fatal(err)
 	}

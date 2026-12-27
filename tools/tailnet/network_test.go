@@ -27,7 +27,7 @@ import (
 )
 
 func TestHTTPProxyUsesTailnetAndRevokesConnections(t *testing.T) {
-	setTestHome(t, t.TempDir())
+	tempHome(t)
 	t.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	envknob.SetenvForTest(t, "TS_DEBUG_ALWAYS_USE_DERP", "true")
 	netns.SetEnabled(false)

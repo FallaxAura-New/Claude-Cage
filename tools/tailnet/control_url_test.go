@@ -46,8 +46,7 @@ func TestNormalizeControlURL(t *testing.T) {
 }
 
 func TestControlURLPersistenceIsolationAndFailClosed(t *testing.T) {
-	home := t.TempDir()
-	setTestHome(t, home)
+	home := tempHome(t)
 	sshConfig := filepath.Join(home, ".ssh", "config")
 	if err := os.MkdirAll(filepath.Dir(sshConfig), 0o700); err != nil {
 		t.Fatal(err)

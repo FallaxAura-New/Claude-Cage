@@ -53,7 +53,7 @@ func TestDialLooksInTheAccountHomeWhenHOMEMoves(t *testing.T) {
 		t.Skip("the account has no home directory")
 	}
 	profile := t.TempDir()
-	setTestHome(t, profile)
+	t.Setenv("HOME", profile)
 	accountDir := filepath.Join(account.HomeDir, ".config", "tailnet")
 	if _, err := os.Stat(accountDir); os.IsNotExist(err) {
 		if former := filepath.Join(account.HomeDir, ".config", "cage-tailnet"); err == nil {
@@ -66,7 +66,7 @@ func TestDialLooksInTheAccountHomeWhenHOMEMoves(t *testing.T) {
 	if got := dialDirs(); !slices.Equal(got, want) {
 		t.Fatalf("dial dirs = %v, want %v", got, want)
 	}
-	setTestHome(t, account.HomeDir)
+	t.Setenv("HOME", account.HomeDir)
 	if got := dialDirs(); len(got) != 1 {
 		t.Fatalf("the account home must be searched once, got %v", got)
 	}
