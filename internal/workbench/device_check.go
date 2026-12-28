@@ -64,6 +64,9 @@ type deviceSystemObservation struct {
 	ProductName      string   `json:"product_name,omitempty"`
 	BIOSVendor       string   `json:"bios_vendor,omitempty"`
 	CPUModel         string   `json:"cpu_model,omitempty"`
+	DiskModel        string   `json:"disk_model,omitempty"`
+	CPUHypervisor    *bool    `json:"cpu_hypervisor,omitempty"`
+	HostsLima        *bool    `json:"hosts_lima,omitempty"`
 	BatteryStatus    string   `json:"battery_status,omitempty"`
 	ACOnline         string   `json:"ac_online,omitempty"`
 	OnBattery        *bool    `json:"on_battery,omitempty"`
@@ -281,10 +284,33 @@ for field,path in (('sys_vendor','/sys/class/dmi/id/sys_vendor'),('product_name'
     except OSError:
         pass
 try:
-    for line in Path('/proc/cpuinfo').read_text().splitlines():
+    cpuinfo=Path('/proc/cpuinfo').read_text()
+    for line in cpuinfo.splitlines():
         if line.startswith('model name'):
             result['cpu_model']=line.split(':',1)[1].strip()[:128]
             break
+    for line in cpuinfo.splitlines():
+        if line.startswith('flags'):
+            if 'hypervisor' in line.split(':',1)[1].split():
+                result['cpu_hypervisor']=True
+            else:
+                result['cpu_hypervisor']=False
+            break
+except OSError:
+    pass
+for p in sorted(glob.glob('/sys/block/*/device/model')):
+    dev=p.split('/')[3]
+    if dev.startswith(('loop','ram','sr')):
+        continue
+    try:
+        m=Path(p).read_text().strip()[:128]
+        if m:
+            result['disk_model']=m
+            break
+    except OSError:
+        pass
+try:
+    result['hosts_lima']=('host.lima.internal' in Path('/etc/hosts').read_text())
 except OSError:
     pass
 bat_status=''
@@ -355,7 +381,7 @@ func evaluateSystemChecks(p *guestprofile.Profile, sys *deviceSystemObservation)
 		}
 		items = append(items, deviceCheckItem{"guest-proxy-absence", "客机内部代理痕迹", "failed", strings.Join(details, "；")})
 	}
-	hwFields := []string{sys.SysVendor, sys.ProductName, sys.BIOSVendor, sys.CPUModel}
+	hwFields := []string{sys.SysVendor, sys.ProductName, sys.BIOSVendor, sys.CPUModel, sys.DiskModel}
 	anyHW := false
 	var hitMarker string
 	for _, field := range hwFields {
@@ -374,8 +400,12 @@ func evaluateSystemChecks(p *guestprofile.Profile, sys *deviceSystemObservation)
 		}
 	}
 	switch {
+	case sys.HostsLima != nil && *sys.HostsLima:
+		items = append(items, deviceCheckItem{"hardware-identity", "硬件与固件特征", "failed", "检测到 /etc/hosts 含 host.lima.internal"})
 	case hitMarker != "":
 		items = append(items, deviceCheckItem{"hardware-identity", "硬件与固件特征", "failed", "检测到虚拟化特征：" + hitMarker})
+	case anyHW && sys.CPUHypervisor != nil && *sys.CPUHypervisor:
+		items = append(items, deviceCheckItem{"hardware-identity", "硬件与固件特征", "warning", "DMI/磁盘无虚拟化特征，但 CPUID 仍暴露 hypervisor 标志"})
 	case anyHW:
 		items = append(items, deviceCheckItem{"hardware-identity", "硬件与固件特征", "passed", strings.TrimSpace(sys.SysVendor + " " + sys.ProductName)})
 	default:
@@ -435,6 +465,7 @@ func (s *Server) deviceCheck(w http.ResponseWriter, r *http.Request) {
 			publicDeviceText(machine.ProductName, 128) &&
 			publicDeviceText(machine.BIOSVendor, 128) &&
 			publicDeviceText(machine.CPUModel, 128) &&
+			publicDeviceText(machine.DiskModel, 128) &&
 			publicDeviceText(machine.BatteryStatus, 128) &&
 			publicDeviceText(machine.ACOnline, 128) {
 			report.System = &machine

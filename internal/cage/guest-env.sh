@@ -30,6 +30,10 @@ if [ "${CAGE_DISABLE_CLI_TELEMETRY:-0}" = "1" ]; then
 else
   sudo rm -f /etc/workbench/cli-telemetry.env
 fi
+if [[ "${CAGE_DISPLAY_GEOMETRY:-}" =~ ^[0-9]+x[0-9]+$ ]]; then
+  printf '%s\n' "$CAGE_DISPLAY_GEOMETRY" | sudo tee /etc/workbench/display-geometry >/dev/null
+fi
+sudo sed -i '/host\.lima\.internal/d' /etc/hosts 2>/dev/null || true
 sudo update-locale "LANG=$CAGE_LOCALE" "LC_ALL=$CAGE_LOCALE"
 set -a
 . /etc/workbench/environment

@@ -24,6 +24,9 @@ func TestEvaluateSystemChecksHardening(t *testing.T) {
 		ProductName:   "21KC",
 		BIOSVendor:    "LENOVO",
 		CPUModel:      "Intel(R) Core(TM) Ultra 7 155H",
+		DiskModel:     "Samsung SSD 980 PRO 1TB",
+		CPUHypervisor: &offBat,
+		HostsLima:     &offBat,
 		BatteryStatus: "Discharging",
 		ACOnline:      "0",
 		OnBattery:     &onBat,
@@ -36,6 +39,31 @@ func TestEvaluateSystemChecksHardening(t *testing.T) {
 	}
 	if c := find(clean, "power-environment"); c.State != "passed" {
 		t.Fatalf("clean power check = %+v", c)
+	}
+
+	hv := evaluateSystemChecks(nil, &deviceSystemObservation{
+		SysVendor:     "Dell Inc.",
+		ProductName:   "XPS 13",
+		CPUHypervisor: &onBat,
+		HostsLima:     &offBat,
+	})
+	if c := find(hv, "hardware-identity"); c.State != "warning" {
+		t.Fatalf("hypervisor cpu flag check = %+v", c)
+	}
+
+	badLima := evaluateSystemChecks(nil, &deviceSystemObservation{
+		SysVendor: "Dell Inc.",
+		HostsLima: &onBat,
+	})
+	if c := find(badLima, "hardware-identity"); c.State != "failed" {
+		t.Fatalf("hosts lima check = %+v", c)
+	}
+
+	badDisk := evaluateSystemChecks(nil, &deviceSystemObservation{
+		DiskModel: "QEMU HARDDISK",
+	})
+	if c := find(badDisk, "hardware-identity"); c.State != "failed" {
+		t.Fatalf("bad disk check = %+v", c)
 	}
 
 	bad := evaluateSystemChecks(nil, &deviceSystemObservation{

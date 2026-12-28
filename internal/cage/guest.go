@@ -441,6 +441,9 @@ func (c Config) EnvironmentScript() string {
 	if c.DisableCLITelemetry {
 		env += "CAGE_DISABLE_CLI_TELEMETRY=1\n"
 	}
+	if c.GuestProfile != nil && c.GuestProfile.DisplayWidth > 0 && c.GuestProfile.DisplayHeight > 0 {
+		env += fmt.Sprintf("CAGE_DISPLAY_GEOMETRY=%dx%d\n", c.GuestProfile.DisplayWidth, c.GuestProfile.DisplayHeight)
+	}
 	if theme := os.Getenv(GuestThemeEnv); theme == "light" || theme == "dark" {
 		env += fmt.Sprintf("GUEST_THEME=%s\n", shellescape.Quote(theme))
 	}

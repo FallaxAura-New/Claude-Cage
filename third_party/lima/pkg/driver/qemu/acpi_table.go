@@ -106,12 +106,25 @@ func padFixed(s string, n int) []byte {
 	return out
 }
 
+func uuidHashByte(uuid string, idx int) uint32 {
+	var h uint32 = 2166136261 ^ uint32(idx)
+	for i := 0; i < len(uuid); i++ {
+		h ^= uint32(uuid[i])
+		h *= 16777619
+	}
+	return h
+}
+
 func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 	oemID := "LENOVO"
 	oemTableID := "TP-N3Q  "
 	battery := true
 	designMWh := uint32(58000)
+	designMV := uint32(15400)
+	healthPct := uint32(95)
 	chargePct := uint32(74)
+	dischargeRateMW := uint32(8400)
+	aslRev := uint32(0x20230628)
 	batMfr := "Celxpert"
 	batModel := "5B10W51829"
 	batSerial := "A1B2C3D4E5"
@@ -129,8 +142,30 @@ func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 		if identity.BatteryDesignMWh > 0 {
 			designMWh = uint32(identity.BatteryDesignMWh)
 		}
+		if identity.BatteryDesignMV > 0 {
+			designMV = uint32(identity.BatteryDesignMV)
+		} else if identity.UUID != "" {
+			voltages := []uint32{11400, 11520, 11550, 15200, 15400, 15440}
+			designMV = voltages[int(uuidHashByte(identity.UUID, 1))%len(voltages)]
+		}
+		if identity.BatteryHealthPct >= 50 && identity.BatteryHealthPct <= 100 {
+			healthPct = uint32(identity.BatteryHealthPct)
+		} else if identity.UUID != "" {
+			healthPct = 88 + (uuidHashByte(identity.UUID, 2) % 12)
+		}
 		if identity.BatteryChargePct > 0 && identity.BatteryChargePct <= 100 {
 			chargePct = uint32(identity.BatteryChargePct)
+		}
+		if identity.BatteryRateMW > 0 {
+			dischargeRateMW = uint32(identity.BatteryRateMW)
+		} else if identity.UUID != "" {
+			dischargeRateMW = 4200 + (uuidHashByte(identity.UUID, 3) % 10401)
+		}
+		if identity.ACPIASLRev != 0 {
+			aslRev = identity.ACPIASLRev
+		} else if identity.UUID != "" {
+			revs := []uint32{0x20200717, 0x20210930, 0x20220331, 0x20230628, 0x20240321}
+			aslRev = revs[int(uuidHashByte(identity.UUID, 4))%len(revs)]
 		}
 		if identity.BatteryManufacturer != "" {
 			batMfr = identity.BatteryManufacturer
@@ -143,15 +178,17 @@ func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 		}
 	}
 
-	lastFull := designMWh * 95 / 100
+	lastFull := designMWh * healthPct / 100
 	remaining := lastFull * chargePct / 100
 	psrVal := byte(0x00) // Zero = AC offline (on battery)
 	bstState := uint32(0x01)
-	bstRate := uint32(8400)
+	bstRate := dischargeRateMW
+	presentMV := designMV - ((100 - chargePct) * designMV / 1200) - 120
 	if !battery {
 		psrVal = 0x01
 		bstState = 0x00
 		bstRate = 0
+		presentMV = designMV + 180
 	}
 
 	adp1 := amlDevice("ADP1",
@@ -170,7 +207,7 @@ func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 			amlDWord(designMWh),         // Design Capacity
 			amlDWord(lastFull),          // Last Full Charge Capacity
 			[]byte{0x01},                // Battery Technology: Secondary
-			amlDWord(15400),             // Design Voltage (mV)
+			amlDWord(designMV),          // Design Voltage (mV)
 			amlDWord(designMWh/10),      // Warning Capacity
 			amlDWord(designMWh/25),      // Low Capacity
 			[]byte{0x01},                // Granularity 1
@@ -184,7 +221,7 @@ func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 			amlDWord(bstState),  // State: 1=Discharging
 			amlDWord(bstRate),   // Present Rate (mW)
 			amlDWord(remaining), // Remaining Capacity (mWh)
-			amlDWord(15120),     // Present Voltage (mV)
+			amlDWord(presentMV), // Present Voltage (mV)
 		)),
 	)
 
@@ -213,7 +250,7 @@ func buildPowerSSDT(identity *guestidentity.Identity) ([]byte, error) {
 	copy(table[16:24], padFixed(oemTableID, 8))
 	binary.LittleEndian.PutUint32(table[24:28], 1)
 	copy(table[28:32], "INTL")
-	binary.LittleEndian.PutUint32(table[32:36], 0x20230628)
+	binary.LittleEndian.PutUint32(table[32:36], aslRev)
 	copy(table[36:], scope)
 
 	var sum byte
