@@ -90,8 +90,8 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options) error {
 		if err := options.ValidatePlatform("linux"); err != nil {
 			return err
 		}
-		if options.GPUBackend == "virgl" && (runtime.GOOS != "linux" || containerenv.Configured(s.profile)) {
-			return errors.New("VirGL 目前仅支持 Linux 主机上的 QEMU 客机")
+		if (options.GPUBackend == "virgl" || options.GPUBackend == "host-gpu") && containerenv.Configured(s.profile) {
+			return errors.New("宿主 GPU 加速目前仅支持 QEMU 客机")
 		}
 	}
 	p, err := guestprofile.Load(s.profile)
@@ -120,7 +120,7 @@ func (s *Server) prepareGuestProfile(options *guestprofile.Options) error {
 	o := guestprofile.Options{}
 	if options != nil {
 		o = *options
-		if o.GPUBackend == "virgl" {
+		if o.GPUBackend == "virgl" || o.GPUBackend == "host-gpu" {
 			if err := checkVirGLHost(); err != nil {
 				return err
 			}

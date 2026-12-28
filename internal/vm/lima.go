@@ -413,14 +413,15 @@ func (l *Lima) Create(ctx context.Context, name, template string, s Settings, lo
 				return err
 			}
 			profile := cfg.GuestProfile
-			if profile != nil && profile.GPUBackend == "virgl" {
-				if runtime.GOOS != "linux" || tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
-					return errors.New("VirGL requires a Linux host and Linux QEMU guest")
+			if profile != nil && (profile.GPUBackend == "virgl" || profile.GPUBackend == "host-gpu") {
+				if tmpl.Config.OS != nil && *tmpl.Config.OS != limatype.LINUX {
+					return errors.New("host GPU acceleration requires a Linux QEMU guest")
 				}
-				if err := CheckVirGLHost(); err != nil {
-					return err
+				cap := DetectHostGPU(ctx)
+				if !cap.Supported {
+					return errors.New(cap.Reason)
 				}
-				e = append(e, `.vmType = "qemu"`, `.video.display = "egl-headless"`)
+				e = append(e, `.vmType = "qemu"`, `.video.display = `+strconv.Quote(cap.Display))
 			}
 			if profile != nil {
 				identity.Hostname = profile.Hostname
