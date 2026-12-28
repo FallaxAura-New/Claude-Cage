@@ -430,11 +430,11 @@ else
     gpu_args=(--use-gl=angle --use-angle=gl --enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist)
   fi
   # Desktop searches each message. A leading wildcard repeatedly scans large screenshots.
-  debug_env=()
   if [[ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" == "1" || -f "$XDG_RUNTIME_DIR/observe-account" ]] || ! find "$HOME/.local/state/desktop-identities" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | grep -q .; then
-    debug_env=(DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account')
+    DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account' ${import_runtime[@]+"${import_runtime[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop ${gpu_args[@]+"${gpu_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
+  else
+    ${import_runtime[@]+"${import_runtime[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop ${gpu_args[@]+"${gpu_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
   fi
-  env ${debug_env[@]+"${debug_env[@]}"} ${import_runtime[@]+"${import_runtime[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop ${gpu_args[@]+"${gpu_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &
   app=$!
   if [[ ${#import_runtime[@]} -gt 0 ]]; then
     # The temporary import window must not make the normal app look ready.
