@@ -168,8 +168,8 @@ func TestNewForOSLinuxAllVendorsAndDiversity(t *testing.T) {
 		aslRevs[id.ACPIASLRev] = true
 		hostnames[id.Hostname] = true
 	}
-	if len(diskModels) < 5 || len(voltages) < 3 || len(aslRevs) < 3 || len(hostnames) < 100 {
-		t.Fatalf("insufficient diversity: disks=%d voltages=%d aslRevs=%d hostnames=%d",
+	if len(diskModels) < 5 || len(voltages) < 3 || len(aslRevs) < 3 || len(hostnames) != 200 {
+		t.Fatalf("insufficient diversity: disks=%d voltages=%d aslRevs=%d hostnames=%d (want 200)",
 			len(diskModels), len(voltages), len(aslRevs), len(hostnames))
 	}
 }

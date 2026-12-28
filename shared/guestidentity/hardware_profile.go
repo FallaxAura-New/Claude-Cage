@@ -403,15 +403,15 @@ var (
 	amdSockets       = []string{"FP7", "FP8", "AM5"}
 	assetTagDefaults = []string{"No Asset Tag", "Default string", "Not Specified"}
 	hostnameHandles  = []string{
-		"alex", "sam", "chris", "jordan", "morgan", "taylor", "devon", "robin",
-		"mira", "noah", "emma", "liam", "maya", "lucas", "hana", "ren",
-		"kai", "leo", "nina", "omar", "sara", "yuki", "zhen", "chen",
-		"lin", "ming", "wei", "yan", "dan", "ben", "max", "eli",
+		"alex", "sam", "chris", "mira", "noah", "emma", "liam", "maya",
+		"lucas", "hana", "ren", "kai", "leo", "nina", "omar", "sara",
+		"yuki", "zhen", "chen", "lin", "ming", "wei", "yan", "dan",
+		"ben", "max", "eli", "owen", "zoe", "ivan", "vera", "jude",
 	}
-	hostnameRoles  = []string{"laptop", "pc", "dev", "linux", "book", "work", "box", "ws"}
+	hostnameRoles  = []string{"pc", "dev", "ws", "box", "lab", "lin"}
 	hostnameDistro = []string{"debian", "ubuntu", "fedora", "arch", "linux", "work", "note", "devbox"}
 	hostnameWords1 = []string{"pine", "cedar", "maple", "oak", "birch", "slate", "ridge", "amber", "drift", "frost"}
-	hostnameWords2 = []string{"book", "pc", "ws", "dev", "lab", "box", "node", "desk"}
+	hostnameWords2 = []string{"pc", "ws", "dev", "lab", "box", "lin"}
 )
 
 func generatePhysicalMAC(random io.Reader, ouis [][3]byte) (string, error) {
@@ -661,11 +661,11 @@ func generateLinuxHostname(random io.Reader, profile hardwareProfile) (string, e
 		if len(prefix) > 9 {
 			prefix = prefix[:9]
 		}
-		suffixLen, err := randomIndex(random, 3) // 3..5
+		suffixLen, err := randomIndex(random, 2) // 4..5
 		if err != nil {
 			return "", err
 		}
-		raw, err := randomHostnameSuffix(random, 3+suffixLen)
+		raw, err := randomHostnameSuffix(random, 4+suffixLen)
 		if err != nil {
 			return "", err
 		}
@@ -675,11 +675,11 @@ func generateLinuxHostname(random io.Reader, profile hardwareProfile) (string, e
 		if len(vendor) > 8 {
 			vendor = vendor[:8]
 		}
-		num, err := randomIndex(random, 9000)
+		raw, err := randomHostnameSuffix(random, 4)
 		if err != nil {
 			return "", err
 		}
-		hostname = fmt.Sprintf("%s-%d", vendor, 100+num)
+		hostname = vendor + "-" + strings.ToLower(raw)
 	case 2:
 		handle, err := pickString(random, hostnameHandles)
 		if err != nil {
@@ -689,13 +689,21 @@ func generateLinuxHostname(random io.Reader, profile hardwareProfile) (string, e
 		if err != nil {
 			return "", err
 		}
-		hostname = handle + "-" + role
+		raw, err := randomHostnameSuffix(random, 4)
+		if err != nil {
+			return "", err
+		}
+		hostname = handle + "-" + role + "-" + strings.ToLower(raw)
 	case 3:
 		distro, err := pickString(random, hostnameDistro)
 		if err != nil {
 			return "", err
 		}
-		raw, err := randomHostnameSuffix(random, 4)
+		suffixLen, err := randomIndex(random, 2) // 4..5
+		if err != nil {
+			return "", err
+		}
+		raw, err := randomHostnameSuffix(random, 4+suffixLen)
 		if err != nil {
 			return "", err
 		}
@@ -705,11 +713,15 @@ func generateLinuxHostname(random io.Reader, profile hardwareProfile) (string, e
 		if len(prefix) > 9 {
 			prefix = prefix[:9]
 		}
-		num, err := randomIndex(random, 900)
+		suffixLen, err := randomIndex(random, 2) // 4..5
 		if err != nil {
 			return "", err
 		}
-		hostname = fmt.Sprintf("%s%d", prefix, 10+num)
+		raw, err := randomHostnameSuffix(random, 4+suffixLen)
+		if err != nil {
+			return "", err
+		}
+		hostname = prefix + strings.ToLower(raw)
 	default:
 		w1, err := pickString(random, hostnameWords1)
 		if err != nil {
@@ -719,7 +731,11 @@ func generateLinuxHostname(random io.Reader, profile hardwareProfile) (string, e
 		if err != nil {
 			return "", err
 		}
-		hostname = w1 + "-" + w2
+		raw, err := randomHostnameSuffix(random, 4)
+		if err != nil {
+			return "", err
+		}
+		hostname = w1 + "-" + w2 + "-" + strings.ToLower(raw)
 	}
 	if len(hostname) > 15 {
 		hostname = strings.TrimRight(hostname[:15], "-")
