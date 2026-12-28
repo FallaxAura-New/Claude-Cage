@@ -149,7 +149,7 @@ func TestNewForOSLinuxAllVendorsAndDiversity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := id.Validate(); err != nil {
-			t.Fatalf("NewForOS(linux) invalid: %v", err)
+			t.Fatalf("NewForOS(linux) invalid (%v): %+v", err, id)
 		}
 		if strings.ToLower(id.Hostname) != id.Hostname {
 			t.Fatalf("linux hostname not lowercase: %q", id.Hostname)

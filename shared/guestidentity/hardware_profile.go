@@ -3,6 +3,7 @@
 package guestidentity
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -409,7 +410,7 @@ var (
 		"ben", "max", "eli", "owen", "zoe", "ivan", "vera", "jude",
 	}
 	hostnameRoles  = []string{"pc", "dev", "ws", "box", "lab", "lin"}
-	hostnameDistro = []string{"debian", "ubuntu", "fedora", "arch", "linux", "work", "note", "devbox"}
+	hostnameDistro = []string{"debian", "ubuntu", "fedora", "arch", "linux", "work", "note", "desk"}
 	hostnameWords1 = []string{"pine", "cedar", "maple", "oak", "birch", "slate", "ridge", "amber", "drift", "frost"}
 	hostnameWords2 = []string{"pc", "ws", "dev", "lab", "box", "lin"}
 )
@@ -435,6 +436,20 @@ func containsForbiddenVMWord(s string) bool {
 		}
 	}
 	return false
+}
+
+func randomSafeCode(random io.Reader, prefix string, suffixLen int) (string, error) {
+	for range 32 {
+		suffix, err := randomHostnameSuffix(random, suffixLen)
+		if err != nil {
+			return "", err
+		}
+		candidate := prefix + suffix
+		if !containsForbiddenVMWord(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("failed to generate clean hardware code")
 }
 
 func pickString(random io.Reader, items []string) (string, error) {
@@ -560,7 +575,7 @@ func populateHardwareProfile(random io.Reader, id *Identity, profile hardwarePro
 	if err != nil {
 		return err
 	}
-	memSerial, err := randomHostnameSuffix(random, 10)
+	memSerial, err := randomSafeCode(random, "", 10)
 	if err != nil {
 		return err
 	}
@@ -568,19 +583,19 @@ func populateHardwareProfile(random io.Reader, id *Identity, profile hardwarePro
 	if err != nil {
 		return err
 	}
-	diskSerial, err := randomHostnameSuffix(random, 12+diskSerialLen)
+	diskSerial, err := randomSafeCode(random, "", 12+diskSerialLen)
 	if err != nil {
 		return err
 	}
-	batSerial, err := randomHostnameSuffix(random, 10)
+	batSerial, err := randomSafeCode(random, "", 10)
 	if err != nil {
 		return err
 	}
-	boardSuffix, err := randomHostnameSuffix(random, 4)
+	boardProduct, err := randomSafeCode(random, boardPrefix, 4)
 	if err != nil {
 		return err
 	}
-	skuSuffix, err := randomHostnameSuffix(random, 4)
+	hardwareSKU, err := randomSafeCode(random, skuPrefix, 4)
 	if err != nil {
 		return err
 	}
@@ -596,7 +611,7 @@ func populateHardwareProfile(random io.Reader, id *Identity, profile hardwarePro
 	if assetStyle < len(assetTagDefaults) {
 		assetTag = assetTagDefaults[assetStyle]
 	} else {
-		tagSuffix, err := randomHostnameSuffix(random, 6)
+		tagSuffix, err := randomSafeCode(random, "", 6)
 		if err != nil {
 			return err
 		}
@@ -606,10 +621,10 @@ func populateHardwareProfile(random io.Reader, id *Identity, profile hardwarePro
 	id.HardwareVendor = tmpl.vendor
 	id.HardwareProduct = profile.model
 	id.HardwareFamily = family
-	id.HardwareSKU = skuPrefix + skuSuffix
+	id.HardwareSKU = hardwareSKU
 	id.HardwareVersion = hwVersion
 	id.BoardVendor = tmpl.vendor
-	id.BoardProduct = boardPrefix + boardSuffix
+	id.BoardProduct = boardProduct
 	id.BoardVersion = hwVersion
 	id.BIOSVendor = tmpl.biosVendor
 	id.BIOSVersion = fmt.Sprintf("%s%02d", biosPrefix, 10+biosRev)

@@ -225,7 +225,11 @@ async def dns_tcp(reader, writer):
 
 async def main():
     global AUTH_HEADER
-    if os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino:
+    try:
+        same_netns = os.stat("/proc/self/ns/net").st_ino == os.stat("/proc/1/ns/net").st_ino
+    except OSError:
+        same_netns = False
+    if same_netns:
         raise RuntimeError("refusing to bind relay listeners in the primary guest network namespace")
     if STDIN_AUTH:
         token = sys.stdin.buffer.readline().decode("ascii").strip()
