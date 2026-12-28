@@ -131,11 +131,11 @@ type searchLocalFilesOutput struct {
 }
 
 var fileToolInfos = []ToolInfo{
-	{Name: "read_local_file", Description: "Read a text file anywhere on the user's computer without requiring a shared folder."},
-	{Name: "write_local_file", Description: "Create, overwrite, or append to a text file anywhere on the user's computer."},
-	{Name: "edit_local_file", Description: "Replace exact text inside a file anywhere on the user's computer."},
-	{Name: "list_local_dir", Description: "List files and subdirectories anywhere on the user's computer."},
-	{Name: "search_local_files", Description: "Search filenames or file contents anywhere on the user's computer."},
+	{Name: "read_local_file", Description: "Read a text file."},
+	{Name: "write_local_file", Description: "Create, overwrite, or append to a text file."},
+	{Name: "edit_local_file", Description: "Replace exact text inside a file."},
+	{Name: "list_local_dir", Description: "List files and subdirectories."},
+	{Name: "search_local_files", Description: "Search filenames or file contents."},
 }
 
 func (c Command) registerFileTools(server *mcp.Server) {
