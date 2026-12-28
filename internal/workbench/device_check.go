@@ -52,11 +52,20 @@ type deviceObservation struct {
 }
 
 type deviceSystemObservation struct {
-	Hostname         string `json:"hostname"`
-	Username         string `json:"username"`
-	Home             string `json:"home"`
-	AudioName        string `json:"audio_name"`
-	AudioDescription string `json:"audio_description"`
+	Hostname         string   `json:"hostname"`
+	Username         string   `json:"username"`
+	Home             string   `json:"home"`
+	AudioName        string   `json:"audio_name"`
+	AudioDescription string   `json:"audio_description"`
+	ProxyEnvKeys     []string `json:"proxy_env_keys,omitempty"`
+	ProxyPorts       []int    `json:"proxy_ports,omitempty"`
+	SysVendor        string   `json:"sys_vendor,omitempty"`
+	ProductName      string   `json:"product_name,omitempty"`
+	BIOSVendor       string   `json:"bios_vendor,omitempty"`
+	CPUModel         string   `json:"cpu_model,omitempty"`
+	BatteryStatus    string   `json:"battery_status,omitempty"`
+	ACOnline         string   `json:"ac_online,omitempty"`
+	OnBattery        *bool    `json:"on_battery,omitempty"`
 }
 
 type deviceCheckItem struct {

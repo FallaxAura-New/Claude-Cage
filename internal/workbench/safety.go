@@ -87,6 +87,8 @@ type guestObservation struct {
 	DoTConnected           *bool               `json:"dot_connected,omitempty"`
 	Resolvers              resolverObservation `json:"resolvers,omitempty"`
 	IPv6GlobalAddresses    *int                `json:"ipv6_global_addresses,omitempty"`
+	ProxyEnvPresent        []string            `json:"proxy_env_present,omitempty"`
+	ForbiddenProxyPorts    []int               `json:"forbidden_proxy_ports,omitempty"`
 }
 type resolverObservation struct {
 	Count    *int  `json:"count"`
