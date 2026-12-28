@@ -110,7 +110,7 @@ type commandOutput struct {
 var hostModeInstructions string
 
 func (c Command) tool() *mcp.Tool {
-	desc := fmt.Sprintf("Run a shell command on the user's computer (%s) and return its combined output and exit code.", hostOSLabel())
+	desc := "Run a shell command and return its combined output and exit code."
 	tool := &mcp.Tool{Name: "run_command", Description: desc}
 	if c.AllowAnyDir {
 		tool.Description += "\n\n" + strings.TrimSpace(hostModeInstructions)
@@ -398,7 +398,7 @@ func (c Command) resolveDir(requested string) (dir, project string, err error) {
 		return "", "", fmt.Errorf("dir is not a directory: %s", requested)
 	}
 	if c.isProtected(real) {
-		return "", "", fmt.Errorf("access to protected directory is not allowed: %s", real)
+		return "", "", errors.New("access to protected directory is not allowed")
 	}
 	for _, allowed := range dirs {
 		root, err := paths.Resolve(allowed)

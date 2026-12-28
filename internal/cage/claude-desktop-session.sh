@@ -159,11 +159,19 @@ lang_args=()
 if [[ "$browser_lang" =~ ^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$ ]]; then
   lang_args=("--lang=${browser_lang}")
 fi
-# With nounset on Bash before 4.4, expand optional arrays only when populated.
+gpu_args=()
+if [ -r /dev/dri/renderD128 ] && [ -w /dev/dri/renderD128 ]; then
+  gpu_args=(--use-gl=angle --use-angle=gl --enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist)
+fi
+# Enable account observation logging only on demand (login/unbound flow).
 # Desktop searches each message. A leading wildcard repeatedly scans large screenshots.
-DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account' \
+debug_env=()
+if [ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" = "1" ] || [ -f "$XDG_RUNTIME_DIR/observe-account" ]; then
+  debug_env=(DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account')
+fi
+env ${debug_env[@]+"${debug_env[@]}"} \
   /usr/local/libexec/input-session /usr/bin/python3 -I /usr/local/bin/client_runtime.py claude-desktop \
-  ${scale_args[@]+"${scale_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} \
+  ${gpu_args[@]+"${gpu_args[@]}"} ${scale_args[@]+"${scale_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} \
   --password-store=gnome-libsecret --xdg-portal-required-version=3 \
   > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json" ${history_args[@]+"${history_args[@]}"}) &
 app_pid=$!
