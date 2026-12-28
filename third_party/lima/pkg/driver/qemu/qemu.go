@@ -550,6 +550,9 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 
 	// CPU
 	cpu := resolveCPUType(y, version)
+	if *y.Arch == limatype.X8664 && strings.HasPrefix(cpu, "qemu64") && !strings.Contains(cpu, "model-id=") && y.GuestIdentity != nil && y.GuestIdentity.CPUVersion != "" {
+		cpu += ",model-id=" + y.GuestIdentity.CPUVersion
+	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		switch {
 		case strings.HasPrefix(cpu, "host"), strings.HasPrefix(cpu, "max"):
@@ -618,8 +621,13 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	}
 
 	// SMP
-	args = appendArgsIfNoConflict(args, "-smp",
-		fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", *y.CPUs, *y.CPUs))
+	if *y.Arch == limatype.X8664 && *y.CPUs >= 4 && *y.CPUs%2 == 0 {
+		args = appendArgsIfNoConflict(args, "-smp",
+			fmt.Sprintf("%d,sockets=1,cores=%d,threads=2", *y.CPUs, *y.CPUs/2))
+	} else {
+		args = appendArgsIfNoConflict(args, "-smp",
+			fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", *y.CPUs, *y.CPUs))
+	}
 
 	// Firmware
 	legacyBIOS := *y.Firmware.LegacyBIOS
@@ -703,7 +711,11 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		} else {
 			// bootindex=1 fixes non-deterministic boot order when extra disks are present (#4936)
 			args = append(args, "-drive", fmt.Sprintf("file=%s,if=none,discard=unmap,detect-zeroes=unmap,id=boot-disk", diskPath))
-			args = append(args, "-device", fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk))
+			blkDev := fmt.Sprintf("%s,drive=boot-disk,bootindex=1", virtioBlk)
+			if y.GuestIdentity != nil && y.GuestIdentity.DiskSerial != "" {
+				blkDev += ",serial=" + y.GuestIdentity.DiskSerial
+			}
+			args = append(args, "-device", blkDev)
 		}
 	}
 	if isoPresent {
@@ -1081,7 +1093,15 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 		args = append(args, "-device", "virtserialport,chardev=qga0,name="+filenames.VirtioPort)
 	}
 
-	args = append(args, guestIdentityArgs(y.GuestIdentity)...)
+	if *y.OS == limatype.LINUX && (*y.Arch == limatype.X8664 || *y.Arch == limatype.AARCH64) && y.GuestIdentity != nil && (y.GuestIdentity.PowerProfile == "battery" || y.GuestIdentity.ACPIOEMID != "") {
+		if amlPath, err := writePowerSSDT(cfg.InstanceDir, y.GuestIdentity); err == nil {
+			args = append(args, "-acpitable", "file="+strings.ReplaceAll(amlPath, ",", ",,"))
+		} else {
+			logrus.WithError(err).Warn("Failed to generate ACPI power SSDT")
+		}
+	}
+
+	args = append(args, guestIdentityArgsWithFirmware(y.GuestIdentity, !noFirmware)...)
 
 	// QEMU process
 	args = append(args, "-name", "lima-"+cfg.Name)
@@ -1090,19 +1110,77 @@ func cmdline(ctx context.Context, cfg Config, workingDir *string) (exe string, a
 	return exe, args, nil
 }
 
+func smbiosEscape(s string) string {
+	return strings.ReplaceAll(s, ",", ",,")
+}
+
+func appendSMBIOSField(fields []string, key, val string) []string {
+	if val == "" {
+		return fields
+	}
+	return append(fields, key+"="+smbiosEscape(val))
+}
+
 func guestIdentityArgs(identity *guestidentity.Identity) []string {
+	return guestIdentityArgsWithFirmware(identity, false)
+}
+
+func guestIdentityArgsWithFirmware(identity *guestidentity.Identity, uefi bool) []string {
 	if identity == nil {
 		return nil
 	}
 	args := []string{"-uuid", identity.UUID}
-	if identity.SystemSerial != "" {
-		args = append(args, "-smbios", fmt.Sprintf("type=1,uuid=%s,serial=%s", identity.UUID, identity.SystemSerial))
+	if identity.BIOSVendor != "" || identity.BIOSVersion != "" || identity.BIOSDate != "" {
+		fields := []string{"type=0"}
+		fields = appendSMBIOSField(fields, "vendor", identity.BIOSVendor)
+		fields = appendSMBIOSField(fields, "version", identity.BIOSVersion)
+		fields = appendSMBIOSField(fields, "date", identity.BIOSDate)
+		if uefi {
+			fields = append(fields, "uefi=on")
+		}
+		args = append(args, "-smbios", strings.Join(fields, ","))
 	}
-	if identity.BoardSerial != "" {
-		args = append(args, "-smbios", fmt.Sprintf("type=2,serial=%s", identity.BoardSerial))
+	if identity.SystemSerial != "" || identity.HardwareVendor != "" || identity.HardwareProduct != "" {
+		fields := []string{"type=1"}
+		fields = appendSMBIOSField(fields, "manufacturer", identity.HardwareVendor)
+		fields = appendSMBIOSField(fields, "product", identity.HardwareProduct)
+		fields = appendSMBIOSField(fields, "version", identity.HardwareVersion)
+		fields = append(fields, "uuid="+identity.UUID)
+		fields = appendSMBIOSField(fields, "serial", identity.SystemSerial)
+		fields = appendSMBIOSField(fields, "sku", identity.HardwareSKU)
+		fields = appendSMBIOSField(fields, "family", identity.HardwareFamily)
+		args = append(args, "-smbios", strings.Join(fields, ","))
 	}
-	if identity.ChassisSerial != "" {
-		args = append(args, "-smbios", fmt.Sprintf("type=3,serial=%s", identity.ChassisSerial))
+	if identity.BoardSerial != "" || identity.BoardVendor != "" || identity.BoardProduct != "" {
+		fields := []string{"type=2"}
+		fields = appendSMBIOSField(fields, "manufacturer", identity.BoardVendor)
+		fields = appendSMBIOSField(fields, "product", identity.BoardProduct)
+		fields = appendSMBIOSField(fields, "version", identity.BoardVersion)
+		fields = appendSMBIOSField(fields, "serial", identity.BoardSerial)
+		args = append(args, "-smbios", strings.Join(fields, ","))
+	}
+	if identity.ChassisSerial != "" || identity.ChassisVendor != "" || identity.ChassisAssetTag != "" {
+		fields := []string{"type=3"}
+		fields = appendSMBIOSField(fields, "manufacturer", identity.ChassisVendor)
+		fields = appendSMBIOSField(fields, "serial", identity.ChassisSerial)
+		fields = appendSMBIOSField(fields, "asset", identity.ChassisAssetTag)
+		args = append(args, "-smbios", strings.Join(fields, ","))
+	}
+	if identity.CPUManufacturer != "" || identity.CPUVersion != "" {
+		fields := []string{"type=4", "sock_pfx=CPU"}
+		fields = appendSMBIOSField(fields, "manufacturer", identity.CPUManufacturer)
+		fields = appendSMBIOSField(fields, "version", identity.CPUVersion)
+		args = append(args, "-smbios", strings.Join(fields, ","))
+	}
+	if identity.MemoryManufacturer != "" || identity.MemoryPartNumber != "" {
+		fields := []string{"type=17", "loc_pfx=DIMM", "bank=BANK 0"}
+		fields = appendSMBIOSField(fields, "manufacturer", identity.MemoryManufacturer)
+		fields = appendSMBIOSField(fields, "serial", identity.MemorySerial)
+		fields = appendSMBIOSField(fields, "part", identity.MemoryPartNumber)
+		if identity.MemorySpeed > 0 {
+			fields = append(fields, fmt.Sprintf("speed=%d", identity.MemorySpeed))
+		}
+		args = append(args, "-smbios", strings.Join(fields, ","))
 	}
 	return args
 }

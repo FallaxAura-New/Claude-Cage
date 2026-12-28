@@ -21,6 +21,17 @@ import (
 
 // ResourceLimits returns the host share used for automatic sizing, before
 // the automatic memory cap and Windows startup checks.
+// snapPhysicalCPUs rounds automatic vCPU counts down to common physical even
+// core counts so guests avoid odd/unusual topology fingerprints.
+func snapPhysicalCPUs(cpus int) int {
+	for _, tier := range []int{32, 24, 16, 12, 8, 6, 4, 2} {
+		if cpus >= tier {
+			return tier
+		}
+	}
+	return 2
+}
+
 func ResourceLimits() (memoryGiB, cpus int) {
 	memoryGiB, cpus = host.MemGiB(), host.CPUs()
 	if memoryGiB <= 0 {
@@ -29,7 +40,7 @@ func ResourceLimits() (memoryGiB, cpus int) {
 	if cpus <= 0 {
 		cpus = 2
 	}
-	return host.Cap("memory", memoryGiB, io.Discard), vmCPULimit(runtime.GOOS, host.Cap("cpus", cpus, io.Discard))
+	return host.Cap("memory", memoryGiB, io.Discard), snapPhysicalCPUs(vmCPULimit(runtime.GOOS, host.Cap("cpus", cpus, io.Discard)))
 }
 
 // ManualResourceLimits allows up to three quarters of each resource. Leave
