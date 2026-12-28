@@ -497,7 +497,13 @@ def configure(home, name, entry, relay, host_mode=False):
         write_private(program, relay)
         ep_data = {"headers": entry.get("headers", {})}
         if use_socket:
-            ep_data["socket"] = entry["socket"]
+            raw_socket = entry["socket"]
+            if raw_socket.startswith("$HOME/"):
+                ep_data["socket"] = str(home / raw_socket[len("$HOME/"):])
+            elif raw_socket.startswith("~/"):
+                ep_data["socket"] = str(home / raw_socket[2:])
+            else:
+                ep_data["socket"] = os.path.expanduser(os.path.expandvars(raw_socket))
         else:
             ep_data["url"] = entry["url"]
         write_private(endpoint, json.dumps(ep_data))

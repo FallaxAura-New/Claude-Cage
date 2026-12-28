@@ -4,6 +4,7 @@
 # {"socket": ..., "headers": {...}}.
 import http.client
 import json
+import os
 import socket
 import sys
 import threading
@@ -27,7 +28,8 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 class Relay:
     def __init__(self, endpoint, output):
         self.url = endpoint.get("url")
-        self.socket_path = endpoint.get("socket")
+        raw_socket = endpoint.get("socket")
+        self.socket_path = os.path.expanduser(os.path.expandvars(raw_socket)) if raw_socket else None
         self.headers = dict(endpoint.get("headers") or {})
         self.output = output
         self.lock = threading.Lock()

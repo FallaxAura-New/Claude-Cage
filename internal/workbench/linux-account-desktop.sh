@@ -7,6 +7,7 @@ code=$2
 scope=$3
 profile=${4:-legacy}
 action=${5:-start}
+observe=${6:-0}
 if [[ $id == default && $action == restore-default ]]; then
   # Archive only the original Electron profile. Account-specific Desktop
   # homes, Claude Code data and the user's keyrings are separate.
@@ -145,6 +146,9 @@ sudo systemctl reset-failed "$unit.service" 2>/dev/null || :
 # Isolate account data and displays while inheriting the environment network.
 [[ $scope == shared ]] || exit 2
 props=("--property=EnvironmentFile=-/etc/workbench/environment")
+if [[ $observe == 1 ]]; then
+  props+=("--property=Environment=CAGE_DESKTOP_OBSERVE_ACCOUNT=1")
+fi
 program=$(mktemp "$base/session.XXXXXX")
 cat >"$program" <<'SESSION'
 set -euo pipefail
@@ -190,7 +194,7 @@ export HOME="$base/home" XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
 unset RUNTIME_DIRECTORY INVOCATION_ID JOURNAL_STREAM SYSTEMD_EXEC_PID
 rm -f "$XDG_RUNTIME_DIR/stopping"
 export PATH=/usr/bin:/bin XDG_CURRENT_DESKTOP=Openbox
-mkdir -p "$HOME" "$base/data" "$HOME/.local/share/applications" "$HOME/.config"
+mkdir -p "$HOME" "$HOME/.local/share/applications" "$HOME/.config"
 # A standalone Firefox has no Electron instance in its private /tmp.
 # Its callback must run in the session that opened the login page.
 python3 - "$base" "$action" <<'MIME_ENTRIES'
@@ -427,7 +431,7 @@ else
   fi
   # Desktop searches each message. A leading wildcard repeatedly scans large screenshots.
   debug_env=()
-  if [[ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" == "1" || -f "$XDG_RUNTIME_DIR/observe-account" ]]; then
+  if [[ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" == "1" || -f "$XDG_RUNTIME_DIR/observe-account" ]] || ! find "$HOME/.local/state/desktop-identities" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | grep -q .; then
     debug_env=(DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account')
   fi
   env ${debug_env[@]+"${debug_env[@]}"} ${import_runtime[@]+"${import_runtime[@]}"} ${client_runtime[@]+"${client_runtime[@]}"} claude-desktop ${gpu_args[@]+"${gpu_args[@]}"} ${lang_args[@]+"${lang_args[@]}"} --password-store=gnome-libsecret --xdg-portal-required-version=3 > >(/usr/bin/python3 -I /usr/local/lib/desktop-identity.py "$XDG_RUNTIME_DIR/account.json") &

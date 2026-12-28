@@ -166,7 +166,7 @@ fi
 # Enable account observation logging only on demand (login/unbound flow).
 # Desktop searches each message. A leading wildcard repeatedly scans large screenshots.
 debug_env=()
-if [ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" = "1" ] || [ -f "$XDG_RUNTIME_DIR/observe-account" ]; then
+if [ "${CAGE_DESKTOP_OBSERVE_ACCOUNT:-0}" = "1" ] || [ -f "$XDG_RUNTIME_DIR/observe-account" ] || ! find "$HOME/.local/state/desktop-identities" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | grep -q .; then
   debug_env=(DESKTOP_LOG_LEVEL=debug CLAUDE_ENABLE_LOGGING=1 DEBUG='current-account')
 fi
 env ${debug_env[@]+"${debug_env[@]}"} \

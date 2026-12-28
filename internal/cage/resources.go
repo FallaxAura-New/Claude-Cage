@@ -24,6 +24,12 @@ import (
 // snapPhysicalCPUs rounds automatic vCPU counts down to common physical even
 // core counts so guests avoid odd/unusual topology fingerprints.
 func snapPhysicalCPUs(cpus int) int {
+	if cpus <= 2 {
+		return max(1, cpus)
+	}
+	if cpus > 32 {
+		return cpus &^ 1
+	}
 	for _, tier := range []int{32, 24, 16, 12, 8, 6, 4, 2} {
 		if cpus >= tier {
 			return tier
@@ -40,7 +46,11 @@ func ResourceLimits() (memoryGiB, cpus int) {
 	if cpus <= 0 {
 		cpus = 2
 	}
-	return host.Cap("memory", memoryGiB, io.Discard), snapPhysicalCPUs(vmCPULimit(runtime.GOOS, host.Cap("cpus", cpus, io.Discard)))
+	capped := vmCPULimit(runtime.GOOS, host.Cap("cpus", cpus, io.Discard))
+	if _, explicit := os.LookupEnv("AGENT_VM_HOST_SHARE"); !explicit {
+		capped = snapPhysicalCPUs(capped)
+	}
+	return host.Cap("memory", memoryGiB, io.Discard), capped
 }
 
 // ManualResourceLimits allows up to three quarters of each resource. Leave
