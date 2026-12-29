@@ -74,11 +74,10 @@ try {
   state.status.ready = true;
   state.status.vm_running = true;
   await page.reload();
-  await page.getByRole("button", { name: "打开浏览器", exact: true }).click();
-  await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
+  await page.getByRole("button", { name: "下载列表", exact: true }).click();
   await page.getByText("正在下载", { exact: false }).waitFor();
   await page
-    .getByRole("dialog", { name: "下载文件" })
+    .getByRole("dialog", { name: "下载列表" })
     .getByRole("button", { name: "关闭面板" })
     .click();
   selections = [{ id: chooser, tabId: "tab-1", multiple: true }];
@@ -90,7 +89,7 @@ try {
   await page.getByRole("button", { name: "选择本机文件", exact: true }).click();
   await page.getByRole("dialog", { name: "上传本机文件" }).waitFor({ state: "hidden" });
   assert.ok(nativeCalls.some(call => call.action === "uploadHostFiles"));
-  await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
+  await page.getByRole("button", { name: "下载列表", exact: true }).click();
   await page
     .getByText("/Users/test/Cage/Downloads/video.mp4", { exact: true })
     .waitFor();
@@ -105,7 +104,7 @@ try {
     .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
     .waitFor();
   await page
-    .getByRole("dialog", { name: "下载文件" })
+    .getByRole("dialog", { name: "下载列表" })
     .getByRole("button", { name: "打开文件", exact: true })
     .click();
   await page
@@ -130,7 +129,7 @@ try {
     "web UI must not send arbitrary host paths",
   );
   await page
-    .getByRole("dialog", { name: "下载文件" })
+    .getByRole("dialog", { name: "下载列表" })
     .getByRole("button", { name: "关闭面板" })
     .click();
   selections = [{ id: "a8af5851-5837-45ca-a820-1a2565bc7ec6", tabId: "tab-1", multiple: false }];
@@ -141,12 +140,12 @@ try {
   await page
     .getByRole("dialog", { name: "上传本机文件" })
     .waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "浏览器下载", exact: true }).click();
+  await page.getByRole("button", { name: "下载列表", exact: true }).click();
   await page
     .getByText("/Users/test/Downloads/视频.mp4", { exact: true })
     .waitFor();
   await page
-    .getByRole("dialog", { name: "下载文件" })
+    .getByRole("dialog", { name: "下载列表" })
     .getByRole("button", { name: "打开文件", exact: true })
     .click();
   await poll(
@@ -158,7 +157,7 @@ try {
   const failed = "5e0a07f4-8228-4758-b029-08c06d6d7b09";
   cancelSave = true;
   Object.assign(download, { id: failed, name: "failed.txt", state: "downloading", path: "" });
-  await page.getByRole("dialog", { name: "下载文件" }).getByText("failed.txt", { exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "下载列表" }).getByText("failed.txt", { exact: true }).waitFor();
   Object.assign(download, { state: "failed", retryable: true });
   await poll(() => saves().some(call => call.id === failed));
   assert.deepEqual(errors, []);

@@ -20,6 +20,7 @@ import {
   isRemoteClient,
   runtimeURL,
 } from "./client-context.mjs";
+import { localizeBackendMessage } from "./backend-message.mjs";
 import { translate, useTranslation } from "./interface-language.mjs";
 import { nativeChooserMatches, runNativeDesktopChooser } from "./desktop-file-routing.mjs";
 import { sameState } from "./workspace-state.mjs";
@@ -46,7 +47,7 @@ export function useDownloadNotifications(
         observed.current.add(item.id);
       if (item.state === "failed" && previous.current.get(item.id)?.state !== "failed")
         onStatus(
-          translate("“{0}”未能保存：{1}", item.name, item.error ? translate(item.error) : translate("请在下载列表中重试")),
+          translate("“{0}”未能保存：{1}", item.name, item.error ? localizeBackendMessage(item.error, translate) : translate("请在下载列表中重试")),
         );
       if (
         (item.target === "desktop" || sharedBrowserFile) &&
@@ -55,12 +56,12 @@ export function useDownloadNotifications(
         previous.current.get(item.id)?.state !== item.state
       ) {
         if (item.state === "downloading")
-          onStatus(translate("正在下载“{0}”，可在浏览器右上角的下载列表查看", item.name));
+          onStatus(translate("正在下载“{0}”，可在侧栏的下载列表中查看进度", item.name));
         if (item.state === "saved")
           onStatus(translate("“{0}”已保存到下载暂存目录", item.name));
       }
       if (item.openError && previous.current.get(item.id)?.openError !== item.openError)
-        onStatus(`“${item.name}”${item.openError}`, "error");
+        onStatus(translate("“{0}”：{1}", item.name, localizeBackendMessage(item.openError, translate)), "error");
       if (
         nativeAvailable() &&
         !uploading &&
@@ -209,6 +210,37 @@ async function saveDownload(item) {
   return result;
 }
 
+function useDownloadHistory(open, sessionOnly, hasDownloads) {
+  const [history, setHistory] = useState({ saved: [], state: "loading" });
+  const readSaved = sessionOnly ? hasDownloads : open;
+  useEffect(() => {
+    if (!readSaved) return;
+    let request;
+    const refresh = async () => {
+      // A completed Save As supersedes the list requested on open.
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      try {
+        const value = await api("/browser/files/saved", undefined, "GET", {}, { signal });
+        if (signal.aborted) return;
+        if (!Array.isArray(value)) throw new TypeError("Invalid download history");
+        setHistory({ saved: value, state: "ready" });
+      } catch {
+        // Keep live transfers and the last known copies if a refresh fails.
+        if (!signal.aborted) setHistory(previous => ({ ...previous, state: "failed" }));
+      }
+    };
+    refresh();
+    window.addEventListener("cage-download-saved", refresh);
+    return () => {
+      request.abort();
+      window.removeEventListener("cage-download-saved", refresh);
+    };
+  }, [open, readSaved]);
+  return history;
+}
+
 export function BrowserDownloads({
   downloads = [],
   ready,
@@ -224,7 +256,7 @@ export function BrowserDownloads({
     panel = useRef();
   const [open, setOpen] = useState(false),
     [retrying, setRetrying] = useState("");
-  const [saved, setSaved] = useState([]);
+  const { saved, state: historyState } = useDownloadHistory(open, sessionOnly, downloads.length > 0);
   useLayoutEffect(() => {
     if (!open) return;
     const content = panel.current;
@@ -235,9 +267,9 @@ export function BrowserDownloads({
       anchor?.focus();
     };
     const position = () => {
-      const toolbar = anchor?.closest(".navigation-row, .hb-header");
+      const toolbar = anchor?.closest(".sidebar-top, .navigation-row, .hb-header");
       const bounds = toolbar?.getBoundingClientRect();
-      const width = content.getBoundingClientRect().width;
+      const width = content.offsetWidth;
       const top = Math.min(
         bounds ? bounds.bottom + 8 : 56,
         Math.max(12, window.innerHeight - 160),
@@ -274,17 +306,6 @@ export function BrowserDownloads({
       window.removeEventListener("resize", position);
     };
   }, [open, anchorRef]);
-  const readSaved = !sessionOnly || downloads.length > 0;
-  useEffect(() => {
-    if (!readSaved) return;
-    const refresh = () =>
-      api("/browser/files/saved")
-        .then((value) => setSaved(Array.isArray(value) ? value : []))
-        .catch(() => {});
-    refresh();
-    window.addEventListener("cage-download-saved", refresh);
-    return () => window.removeEventListener("cage-download-saved", refresh);
-  }, [open, readSaved]);
   const items = downloads.map((item) => {
     const local = saved.find((entry) => entry.id === item.id);
     return local
@@ -303,6 +324,7 @@ export function BrowserDownloads({
       if (!items.some((entry) => entry.id === item.id))
         items.push({ ...item, localSaved: true, state: "saved" });
   }
+  const label = sessionOnly ? tr("浏览器下载") : tr("下载列表");
   const unsaved = items.some((item) => item.state === "temporary");
   const failed = items.some((item) => item.state === "failed" || item.openError);
   const labels = {
@@ -323,11 +345,11 @@ export function BrowserDownloads({
             : "icon-button browser-download-button"
         }
         role={menu ? "menuitem" : undefined}
-        aria-label={tr("浏览器下载")}
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        title={failed ? tr("有下载需要处理，点击查看") : tr("下载文件")}
+        title={failed ? tr("有下载需要处理，点击查看") : label}
         onClick={() => setOpen((value) => !value)}
       >
         <ArrowDownToLine size={16} />
@@ -341,11 +363,11 @@ export function BrowserDownloads({
             id={panelId}
             className="browser-download-panel"
             role="dialog"
-            aria-label={tr("下载文件")}
+            aria-label={label}
             data-browser-dialog
           >
             <header className="browser-download-heading">
-              <h2>{tr("下载")}</h2>
+              <h2>{label}</h2>
               <button
                 className="icon-button"
                 aria-label={tr("关闭面板")}
@@ -359,7 +381,13 @@ export function BrowserDownloads({
               </button>
             </header>
             <div className="browser-download-list">
-              {!items.length && (
+              {!sessionOnly && historyState === "failed" && (
+                <p className="browser-download-notice" role="status">{tr("暂时无法读取下载记录，请重新打开列表。")}</p>
+              )}
+              {!sessionOnly && historyState === "loading" && !items.length && (
+                <p className="browser-download-notice" role="status">{tr("正在读取…")}</p>
+              )}
+              {!items.length && (sessionOnly || historyState === "ready") && (
                 <div className="browser-download-empty">
                   <ArrowDownToLine size={28} />
                   <strong>{tr("暂无下载")}</strong>
@@ -404,8 +432,8 @@ export function BrowserDownloads({
                         max={item.totalBytes > 0 ? item.totalBytes : 1}
                       />
                     )}
-                    {item.error && <p role="status">{item.error}</p>}
-                    {item.openError && <p role="status">{item.openError}</p>}
+                    {item.error && <p role="status">{localizeBackendMessage(item.error, tr)}</p>}
+                    {item.openError && <p role="status">{localizeBackendMessage(item.openError, tr)}</p>}
                     {(item.state === "saved" || item.state === "temporary" || item.retryable) && (
                       <div className="download-actions">
                         {(item.state === "saved" ||
