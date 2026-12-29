@@ -176,6 +176,45 @@ function contrastRatio(left, right) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
+test("focus is visible on each built-in workbench surface without changing the accent", async () => {
+  const { themeCatalog, applyThemePreset } = await import("./appearance-presets.mjs");
+  const surfaces = ["--paper", "--chrome", "--input", "--sidebar", "--toolbar"];
+  for (const item of themeCatalog) {
+    for (const variant of ["light", "dark"]) {
+      if (!item[variant]) continue;
+      const theme = applyThemePreset(defaultAppearance[variant + "Theme"], variant, item.id);
+      const vars = themeVariables(theme, variant);
+      assert.equal(vars["--accent"], theme.accent);
+      const focus = vars["--focus"];
+      if (theme.colors?.focus) assert.equal(focus, theme.colors.focus);
+      else if (surfaces.every(key => contrastRatio(theme.accent, vars[key]) >= 3))
+        assert.equal(focus, theme.accent);
+      for (const key of surfaces) {
+        const ratio = contrastRatio(focus, vars[key]);
+        assert.ok(ratio >= 3, `${item.id}/${variant} focus on ${key}: ${ratio.toFixed(3)} < 3`);
+      }
+    }
+  }
+});
+
+test("automatic focus follows surface overrides and never overwrites a chosen color", () => {
+  const theme = { ...defaultAppearance.lightTheme, accent: "#666666", colors: {} };
+  const automatic = () => themeVariables(theme, "light")["--focus"];
+  assert.equal(automatic(), theme.accent);
+  const terminal = terminalTheme(theme, "light");
+  theme.colors.input = "#999999";
+  const adjusted = automatic();
+  assert.ok(contrastRatio(adjusted, theme.colors.input) >= 3);
+  assert.deepEqual(theme.colors, { input: "#999999" });
+  theme.colors.focus = "#aaaaaa";
+  assert.equal(automatic(), theme.colors.focus);
+  delete theme.colors.focus;
+  assert.equal(automatic(), adjusted);
+  delete theme.colors.input;
+  assert.equal(automatic(), theme.accent);
+  assert.deepEqual(terminalTheme(theme, "light"), terminal);
+});
+
 test("accessible presets keep text, state colors, focus, borders and all ANSI text legible", async () => {
   const { applyThemePreset } = await import("./appearance-presets.mjs");
   for (const id of ["color-vision", "high-contrast"])
