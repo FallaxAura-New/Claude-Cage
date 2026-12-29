@@ -158,8 +158,11 @@ func TestReadOnlyHostProjectNeedsMountedShare(t *testing.T) {
 	}
 	se.g.ran = nil
 	kind = "ext4"
-	if code := se.run("--readonly", "run", "true"); code == 0 || len(se.g.ran) != 0 || !strings.Contains(se.out(), "could not verify") {
+	if code := se.run("--readonly", "run", "true"); code == 0 || len(se.g.ran) != 0 || !strings.Contains(se.out(), vm.DirectoryProbeFailure) {
 		t.Fatalf("bare directory accepted as a read-only share: %d %s", code, se.out())
+	}
+	if strings.Contains(se.out(), vm.ShareWriteFailure) {
+		t.Fatalf("missing read-only mount reported as a write failure: %s", se.out())
 	}
 }
 

@@ -143,7 +143,7 @@ func (s *start) probe(payload, guestEnv, guestRuntime string) (probeResult, erro
 	if token != "" && !slices.Contains(lines, "share-ok") {
 		if markerErr != nil {
 			// Without a host marker we cannot conclude the share was lost.
-			return probeResult{}, markerErr
+			return probeResult{}, errors.New("guest did not confirm the read-only project mount")
 		}
 		r.writable = "lost"
 	}
