@@ -77,12 +77,16 @@ async function check(language) {
   const address = page.getByRole("textbox", { name: t("远程网页地址") });
   const suggestions = page.getByRole("listbox", { name: t("网址建议") });
   const match = item => suggestions.getByText(item.title, { exact: true });
+  // The address bar can still show good suggestions from a mixed reply.
+  const malformed = { url: "https://sample.example/bad", title: { text: "Sample" } };
+  nextSource = route => route.fulfill({ json: { items: [malformed, first, second] } });
   await address.tap();
   await address.fill("Sam");
   await match(first).waitFor();
   await match(favorite).waitFor();
   await address.fill("Samp");
   await match(second).waitFor();
+  assert.equal(await suggestions.getByText("sample.example/bad", { exact: true }).count(), 0);
   assert.equal(sourceReads, 1);
   await button(page, t("浏览历史")).tap();
   const panel = page.getByRole("region", { name: t("浏览历史"), exact: true });
@@ -90,6 +94,16 @@ async function check(language) {
   const refresh = button(panel, t("刷新浏览历史"));
   const remove = item => button(panel, t("删除历史 {0}", item.title));
   const alert = panel.getByRole("alert");
+  await remove(first).waitFor();
+
+  // A partial history must not enable clearing entries the user cannot see.
+  nextRead = route => route.fulfill({ json: { items: [malformed, first] } });
+  await refresh.tap();
+  await alert.waitFor();
+  assert.equal(await alert.textContent(), t("电脑返回的浏览历史格式无效，请更新电脑端 Cage。"));
+  assert.equal(await button(panel, t("清除浏览历史")).isDisabled(), true);
+  assert.equal(await panel.getByRole("listitem").count(), 0);
+  await refresh.tap();
   await remove(first).waitFor();
 
   // An old query must not control a new list or a clear confirmation.

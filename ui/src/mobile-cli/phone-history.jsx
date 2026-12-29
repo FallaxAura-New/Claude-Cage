@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Globe2, History, RefreshCw, Search, Trash2 } from "lucide-react";
 import { InlineSelect } from "./inline-select";
 import { accessDenied, browserRequest } from "./transport.mjs";
-import { cleanDisplayURL } from "../browser-omnibox.mjs";
+import { cleanDisplayURL, isAddressEntry } from "../browser-omnibox.mjs";
 
 function formatTime(timestamp) {
   if (!timestamp) return "";
@@ -46,8 +46,7 @@ export function PhoneHistory({ navigate, onClose, onChanged }) {
         const body = { mode: "list", query: list.query.trim(), limit: 120 };
         const next = await browserRequest("/history", { body, signal });
         if (signal.aborted) return;
-        if (!Array.isArray(next?.items) || next.items.some(item => typeof item?.url !== "string" ||
-          !item.url || (item.title != null && typeof item.title !== "string"))) {
+        if (!Array.isArray(next?.items) || !next.items.every(isAddressEntry)) {
           throw new Error(mobileText("电脑返回的浏览历史格式无效，请更新电脑端 Cage。"));
         }
         setItems(next.items);

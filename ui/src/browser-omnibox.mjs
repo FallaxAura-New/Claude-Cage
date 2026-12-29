@@ -70,6 +70,15 @@ function isPrivateHost(host) {
   return name.includes(":");
 }
 
+// A history row also feeds the address bar. Reject structured fields before
+// using them as labels, keys or ranking inputs, even when the URL is valid.
+export function isAddressEntry(item) {
+  return typeof item?.url === "string" && item.url.length > 0 &&
+    (item.title == null || typeof item.title === "string") &&
+    [item.id, item.visitCount, item.lastVisitTime].every(value =>
+      value == null || typeof value === "number" || typeof value === "string");
+}
+
 export function isValidSuggestionURL(raw, { publicOnly = false } = {}) {
   if (typeof raw !== "string" || !raw || raw.length > 16384) return false;
   try {
@@ -196,7 +205,7 @@ export function buildAddressSuggestions({
   };
 
   for (const tab of tabs) {
-    if (!tab || tab.id === activeTabId || tab.kind !== "web") continue;
+    if (!isAddressEntry(tab) || tab.id === activeTabId || tab.kind !== "web") continue;
     if (!isValidSuggestionURL(tab.url, { publicOnly })) continue;
     const displayURL = cleanDisplayURL(tab.url);
     const host = new URL(tab.url).host.replace(/^www\./i, "");
@@ -215,7 +224,7 @@ export function buildAddressSuggestions({
   }
 
   for (const fav of favorites) {
-    if (!fav || !isValidSuggestionURL(fav.url, { publicOnly })) continue;
+    if (!isAddressEntry(fav) || !isValidSuggestionURL(fav.url, { publicOnly })) continue;
     const displayURL = cleanDisplayURL(fav.url);
     const host = new URL(fav.url).host.replace(/^www\./i, "");
     const base = matchScore(needle, host, displayURL, fav.title);
@@ -232,7 +241,7 @@ export function buildAddressSuggestions({
   }
 
   for (const item of history) {
-    if (!item || !isValidSuggestionURL(item.url, { publicOnly })) continue;
+    if (!isAddressEntry(item) || !isValidSuggestionURL(item.url, { publicOnly })) continue;
     const displayURL = cleanDisplayURL(item.url);
     const host = new URL(item.url).host.replace(/^www\./i, "");
     const base = matchScore(needle, host, displayURL, item.title);
