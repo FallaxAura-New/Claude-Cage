@@ -725,6 +725,7 @@
   "安装后始终允许它的工具，不再逐次询问": "Kadib rakibaadda, mar walba u oggolow qalabkeeda adigoon mar kasta la weydiin",
   "安装尚未开始，请重试。": "Rakibaaddu weli ma bilaabmin, fadlan isku day mar kale.",
   "安装已下载的更新": "Rakib cusboonaysiinta la soo dejiyay",
+  "请在运行 cage update 的终端确认或取消更新。": "Ku xaqiiji ama ku jooji cusboonaysiinta terminaalka aad ku fulisay amarka cage update.",
   "安装已停止，可以继续": "Rakibaaddu way joogsatay, waad sii wadi kartaa",
   "安装已停止，已有下载和磁盘会保留。点击「继续安装」接着完成。": "Rakibaaddu way joogsatay; soo dejinta iyo diskiyada jira waa la hayn doonaa. Guji \"Sii wad rakibaadda\" si aad u dhammaystirto.",
   "安装并检查客机环境": "Rakib oo hubi deegaanka nidaamka martida",

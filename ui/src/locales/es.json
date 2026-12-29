@@ -726,6 +726,7 @@
   "安装后始终允许它的工具，不再逐次询问": "Permitir siempre sus herramientas tras la instalación, sin preguntar cada vez",
   "安装尚未开始，请重试。": "La instalación aún no ha comenzado; vuelva a intentarlo.",
   "安装已下载的更新": "Instalar la actualización descargada",
+  "请在运行 cage update 的终端确认或取消更新。": "Confirma o cancela la actualización en la terminal donde ejecutaste cage update.",
   "安装已停止，可以继续": "Instalación detenida; puede continuarla",
   "安装已停止，已有下载和磁盘会保留。点击「继续安装」接着完成。": "La instalación se ha detenido; las descargas y los discos existentes se conservan. Haga clic en «Continuar instalación» para completarla.",
   "安装并检查客机环境": "Instalar y comprobar el entorno del sistema invitado",
