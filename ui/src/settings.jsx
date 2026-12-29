@@ -111,6 +111,7 @@ const sectionGroups = [
   ],
 ];
 export function SettingsPanel({
+  notificationPreferences,
   current,
   status,
   workspace = "",
@@ -355,7 +356,7 @@ export function SettingsPanel({
       <div className="settings-main">
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : "settings-content"} ref={contentRef}>
           {section === "appearance" && <AppearanceSettings />}
-          {section === "notifications" && <NotificationSettings />}
+          {section === "notifications" && <NotificationSettings preferences={notificationPreferences} />}
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
