@@ -11,8 +11,8 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
   const first = { id, name: "A.pdf", path: "/saved/A.pdf", ...instance };
   const next = { id, name: "B.pdf", path: "/saved/B.pdf", ...instance };
   let saved = first, reads = 0, holdSave, holdHistory;
-  let newer = [], detailReads = 0;
-  const actions = [];
+  let newer = [], detailReads = 0, downloads = [live];
+  const actions = [], suggestions = [];
   const { browser, page, errors } = await createWorkbench({
     clientContext: remote ? {
       mode: "remote", connection_id: connection, ...instance, name: "云端测试环境",
@@ -23,6 +23,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
       if (body.action === "saveBrowserDownload") {
         assert.equal(body.connection_id, connection);
         assert.equal(body.id, id);
+        suggestions.push(body.name);
         if (!holdSave) return { canceled: true };
         saved = await holdSave.promise;
         return saved;
@@ -32,7 +33,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
     beforeNavigate: async (page, state) => {
       state.status.ready = state.status.vm_running = true;
       await page.route("**/api/browser/tabs", route => route.fulfill({
-        json: { tabs: state.tabs, active: state.active, downloads: [live] },
+        json: { tabs: state.tabs, active: state.active, downloads },
       }));
       await page.route("**/api/browser/files/saved", async route => {
         assert.equal(route.request().headers()["x-cage-connection"], connection);
@@ -42,7 +43,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
       await page.route("**/api/browser/files/downloads/" + id, route => {
         assert.equal(route.request().headers()["x-cage-connection"], connection);
         detailReads++;
-        const detail = detailReads === 1 ? { ...saved, id: "wrong-id" } : saved;
+        const detail = remote ? live : detailReads === 1 ? { ...saved, id: "wrong-id" } : saved;
         return route.fulfill({ json: { ...detail, state: "saved" } });
       });
     },
@@ -50,7 +51,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
   const button = name => page.getByRole("button", { name, exact: true });
   const panel = page.getByRole("dialog", { name: "下载列表" });
   const path = panel.locator(".download-path");
-  const save = button("另存为…");
+  const save = button(remote ? "从云端重新下载…" : "另存为…");
   const open = () => button("下载列表").click();
   const reopen = async () => {
     await page.keyboard.press("Escape");
@@ -111,6 +112,8 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
     await panel.getByRole("status").waitFor({ state: "hidden" });
     assert.ok(await button("打开文件").isEnabled());
     assert.equal(detailReads, 0, "a registered copy needs no lookup");
+    const name = remote ? live.name : first.name;
+    assert.deepEqual(suggestions, [name, name], "suggest the name of the file actually copied");
     if (!closed) {
       // Desktop exports can push B out of history while the browser still lists A.
       newer = Array.from({ length: 99 }, (_, n) => ({
@@ -129,6 +132,20 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
       const openFile = row.getByRole("button", { name: "打开文件", exact: true });
       if (remote) {
         assert.equal(await openFile.count(), 0, "cloud path cannot be opened locally");
+
+        // With only the local receipt left, look up the cloud name on demand.
+        downloads = [];
+        newer = [];
+        holdSave = null;
+        await page.reload();
+        await open();
+        await panel.getByText("本机：" + next.path).waitFor();
+        assert.equal(detailReads, 0);
+        await save.click();
+        await save.waitFor();
+        assert.equal(detailReads, 1);
+        assert.deepEqual(suggestions, [name, name, name]);
+        assert.equal(await path.getAttribute("title"), next.path);
       } else {
         const before = actions.length;
         await openFile.click();

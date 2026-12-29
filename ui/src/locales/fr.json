@@ -607,6 +607,7 @@
   "受信任的本机": "Cet ordinateur de confiance",
   "受管版本": "Version gérée",
   "另存为…": "Enregistrer sous…",
+  "从云端重新下载…": "Télécharger à nouveau depuis le cloud…",
   "另存为主题": "Enregistrer comme thème",
   "只导入节点和明确的代理链，Cage 自行管理 DNS、监听端口及出站规则。": "Seuls les nœuds et les chaînes de proxy explicites sont importés ; Cage gère lui-même le DNS, les ports d'écoute et les règles de sortie.",
   "只将二维码或配对码交给你希望授权的手机。": "Ne donnez le code QR ou le code d'appairage qu'au téléphone que vous souhaitez autoriser.",

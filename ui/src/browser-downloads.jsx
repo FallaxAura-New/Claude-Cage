@@ -197,7 +197,7 @@ function matchesInstance(entry) {
 }
 
 function downloadSource(id, result, state = result?.state) {
-  if (result?.id !== id || !matchesInstance(result)) return;
+  if (result?.id !== id) return;
   const { name, path } = result;
   if (typeof name !== "string" || !name) return;
   if (state === "saved" && typeof path === "string" && path) return { id, name, path };
@@ -246,7 +246,7 @@ async function saveDownload(item) {
     name: item.name,
   }).finally(() => pendingSaves.delete(key));
   if (result && typeof result === "object" && !result.canceled) {
-    const copy = downloadSource(item.id, result, "saved") ||
+    const copy = (matchesInstance(result) && downloadSource(item.id, result, "saved")) ||
       { id: item.id, name: item.name, path: "", verifyPath: true };
     const event = new CustomEvent("cage-download-saved", { detail: result });
     saveReceipts.set(event, { connection, copy });
@@ -319,7 +319,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     };
   }, [readSaved]);
   // A live row may precede its receipt or outlast the bounded history.
-  const verifyTarget = async item => {
+  const verifyTarget = async (item, cloud) => {
     if (!reader.current) return false;
     const { signal, checked } = reader.current;
     const detail = await api(
@@ -327,12 +327,18 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     );
     if (signal.aborted) return false;
     const source = downloadSource(item.id, detail);
-    if (source && detail.state === item.state && source.name === item.name &&
-      source.path === (item.path || undefined)) return true;
-    if (!source?.path) throw new Error(translate("下载文件不可用，请确认 Cage 已解锁且下载已完成"));
-    checked.set(source.id, source);
-    remember(source);
-    throw new Error(translate("操作状态已变化，请核对状态后重试。"));
+    // Cloud details can suggest a name, never a local path to open.
+    if (cloud && source) return { id: item.id, name: source.name };
+    if (source && matchesInstance(detail)) {
+      if (detail.state === item.state && source.name === item.name &&
+        source.path === (item.path || undefined)) return source;
+      if (source.path) {
+        checked.set(source.id, source);
+        remember(source);
+        throw new Error(translate("操作状态已变化，请核对状态后重试。"));
+      }
+    }
+    throw new Error(translate("下载文件不可用，请确认 Cage 已解锁且下载已完成"));
   };
   return { ...history, verifyTarget };
 }
@@ -356,17 +362,19 @@ export function BrowserDownloads({
   const { saved, state: historyState, verifyTarget } = useDownloadHistory(open, sessionOnly, downloads);
   const act = async (item, operation) => {
     const save = operation === "save";
-    const check = !remote && !item.localSaved;
+    const cloud = save && remote && item.localSaved;
+    let source = cloud ? item.liveDownload : item;
+    const check = !source || (!remote && !item.localSaved);
     setNotice(null);
     if (save || check) setRetrying(save ? `save:${item.id}` : operation);
     try {
       if (check) {
-        const matches = await verifyTarget(item).catch(error => {
+        source = await verifyTarget(item, cloud).catch(error => {
           if (error.name !== "AbortError") setNotice({ id: item.id, text: error.message });
         });
-        if (!matches || !panel.current) return;
+        if (!source || !panel.current) return;
       }
-      if (save) await saveDownload(item);
+      if (save) await saveDownload(source);
       else await native("browserDownloadAction", { operation, id: item.id });
     } catch (error) {
       onStatus(error.message);
@@ -429,6 +437,7 @@ export function BrowserDownloads({
       ? {
           ...item,
           ...local,
+          liveDownload: item,
           localSaved: true,
           state: "saved",
           retryable: false,
@@ -568,7 +577,8 @@ export function BrowserDownloads({
                             onClick={() => act(item, "save")}
                           >
                             <Save size={13} />
-                            {retrying === `save:${item.id}` ? tr("正在保存…") : tr("另存为…")}
+                            {retrying === `save:${item.id}` ? tr("正在保存…")
+                              : remote && item.localSaved ? tr("从云端重新下载…") : tr("另存为…")}
                           </button>
                         )}
                         {nativeAvailable() &&
