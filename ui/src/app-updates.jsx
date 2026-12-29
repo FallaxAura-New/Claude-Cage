@@ -139,14 +139,19 @@ function InstallConfirmation({ updates, onStatus }) {
       const pending = await run("status");
       if (attempt.current !== request) return;
       if (pending?.awaitingCliConfirmation) return close();
-      if (pending?.phase !== "ready") throw new Error(pending?.message || tr("安装尚未开始，请重试。"));
+      if (!pending) throw new Error(tr("安装尚未开始，请重试。"));
+      // This confirmation covers only a ready package. The update button
+      // shows any failure and asks for a fresh confirmation.
+      if (pending.phase !== "ready") return close();
       if (pending.latestVersion !== state.latestVersion || Boolean(pending.officialUpgrade) !== Boolean(state.officialUpgrade)) return close();
       await stopAndExit({
         stop: () => api("/stop", {}),
         readStatus: () => api("/status"),
         exit: async () => {
           const next = await run("complete");
-          if (next?.phase !== "installing") throw new Error(next?.message || "安装尚未开始，请重试。");
+          // Retry here only while the package is still ready. Otherwise close
+          // below and let the update button report the failure.
+          if (!next || next.phase === "ready") throw new Error(next?.message || "安装尚未开始，请重试。");
         },
         isCancelled: () => attempt.current !== request || getClientContext().connection_id !== request.connection,
         onStatus,
