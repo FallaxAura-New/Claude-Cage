@@ -28,8 +28,11 @@ async function check(language, tool) {
   const errors = [], actions = [];
   page.on("pageerror", e => errors.push(e.message));
   const image = await page.evaluate(() => document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
-  if (russian) await page.route(url => url.pathname === "/", route =>
-    route.fallback({ url: new URL("/mobile.html", origin).href }));
+  // The native phone locale depends on the document staying at /.
+  if (russian) await page.route(url => url.pathname === "/", async route => {
+    const response = await route.fetch({ url: new URL("/mobile.html", origin).href });
+    await route.fulfill({ response });
+  });
   let frame;
   await page.route("**/api/**", route => {
     const req = route.request(), path = new URL(req.url()).pathname, body = req.postDataJSON();

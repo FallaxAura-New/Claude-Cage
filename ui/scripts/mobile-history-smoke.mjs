@@ -32,8 +32,11 @@ async function check(language) {
   let frame, items = [first, second], nextRead, nextWrite, nextSource;
   let favorites = [favorite], sourceReads = 0;
   const bookmarkWrites = [];
-  if (russian) await page.route(url => url.pathname === "/", route =>
-    route.fallback({ url: new URL("/mobile.html", origin).href }));
+  // The native phone locale depends on the document staying at /.
+  if (russian) await page.route(url => url.pathname === "/", async route => {
+    const response = await route.fetch({ url: new URL("/mobile.html", origin).href });
+    await route.fulfill({ response });
+  });
   await page.route("**/api/**", async route => {
     const req = route.request(), path = new URL(req.url()).pathname, body = req.postDataJSON();
     if (path.endsWith("/projects")) return route.fulfill({ json: { ready: true, host: "Test", projects: [] } });
