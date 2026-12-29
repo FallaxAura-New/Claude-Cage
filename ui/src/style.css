@@ -915,22 +915,31 @@ button.large {
   color: var(--ink);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
   animation: modal-enter 180ms var(--ease-out);
 }
 .modal.wide {
   width: min(760px, 100%);
 }
+.modal-confirmation:has(.modal-footer > button:nth-child(3)) {
+  width: min(100%, clamp(500px, 41rem, 760px));
+}
 .modal-head {
-  height: 58px;
+  min-height: 58px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px 0 22px;
+  gap: 10px;
+  padding-block: 10px;
+  padding-inline: 22px 18px;
   border-bottom: 1px solid var(--line);
   flex: none;
 }
 .modal h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   font-size: 1.2143rem;
   font-weight: 620;
   margin: 0;
@@ -947,6 +956,7 @@ button.large {
 .modal-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
   padding: 14px 22px;
   border-top: 1px solid var(--line);
@@ -954,6 +964,11 @@ button.large {
   flex: none;
 }
 .modal-footer button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   font-size: 0.8571rem;
 }
 .save-note {
@@ -968,10 +983,18 @@ button.large {
 }
 .modal-footer .save-note {
   margin-inline-end: auto;
+  overflow-wrap: anywhere;
 }
 .modal-body {
   padding: 22px;
   overflow: auto;
+}
+/* A short window can be smaller than the heading and actions combined.
+   Keep the confirmation in one scroll area. Forms keep their own scroller. */
+.modal-confirmation > .modal-body {
+  flex: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 .modal-body > p {
   line-height: 1.8;
@@ -3210,9 +3233,17 @@ svg {
   .modal-scrim {
     padding: 12px;
   }
+  .modal {
+    max-height: calc(100dvh - 24px);
+  }
+  .modal-head {
+    padding-inline: 12px;
+  }
+  .modal-confirmation > .modal-body {
+    padding: 16px 12px;
+  }
   .modal-footer {
     padding: 12px;
-    flex-wrap: wrap;
   }
   .modal-footer .save-note {
     flex-basis: 100%;
