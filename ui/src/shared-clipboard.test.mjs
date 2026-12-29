@@ -37,7 +37,7 @@ test("web copy stops before key injection after its target changes", async () =>
   }));
   assert.equal(sent, false);
 });
-function fixture({ available = true, deferFiles = false, initial = { text: "host initial" } } = {}) {
+function fixture({ available = true, deferFiles = false, initial = { text: "host initial" }, formats = ["text", "png", "files"] } = {}) {
   const sent = [], writes = [], active = [], notices = [], released = [], reads = [];
   let revision = 1, content = initial, pauseRead, pauseWrite, nativeGeneration = 0, delayAcks = false;
   const pendingAcks = [];
@@ -70,7 +70,7 @@ function fixture({ available = true, deferFiles = false, initial = { text: "host
     },
   });
   socket.onopen();
-  socket.onmessage({ data: JSON.stringify({ hello: { version: 1, os: "windows", session: "fixture-session", formats: ["text", "png", "files"], available } }) });
+  socket.onmessage({ data: JSON.stringify({ hello: { version: 1, os: "windows", session: "fixture-session", formats, available } }) });
   return { socket, controller, sent, writes, active, notices, released, reads, cancels: () => nativeGeneration,
     host: value => { content = value; revision++; },
     guest: value => socket.onmessage({ data: JSON.stringify(value) }),
@@ -524,6 +524,56 @@ test("disconnecting during an explicit file paste cancels the native transfer", 
     assert.equal(f.cancels(), cancels + 1);
     assert.equal(f.sent.some(value => value.files), false);
   } finally { release?.(); f.controller.dispose(); }
+});
+
+test("a guest without files still synchronizes text and images both ways and ignores guest files", async () => {
+  const f = fixture({ formats: ["text", "png"] });
+  try {
+    await settle();
+    assert.deepEqual(f.sent, [{ text: "host initial" }]);
+    assert.equal(f.active.at(-1), true);
+    f.guest({ files: "undeclared-selection" }); await settle();
+    assert.deepEqual(f.writes, []);
+    for (const content of [{ text: "guest text" }, { png: "guest-png" }]) {
+      f.guest(content); await settle();
+      assert.deepEqual(f.writes.at(-1), content);
+    }
+    for (const content of [{ text: "host text" }, { png: "host-png" }]) {
+      f.host(content); await f.controller.sync();
+      assert.deepEqual(f.sent.at(-1), content);
+    }
+    assert.deepEqual(f.notices.filter(text => text !== "已复制到本机"), []);
+  } finally { f.controller.dispose(); }
+});
+
+for (const deferFiles of [true, false]) {
+  test(`host files are never sent to a guest without files (${deferFiles ? "deferred" : "returned"} by the native side)`, async () => {
+    const f = fixture({ deferFiles, formats: ["text", "png"] });
+    try {
+      await settle();
+      f.host({ files: "host selection" });
+      await assert.rejects(f.controller.sync(), /没有可粘贴的图片或文本/);
+      await assert.rejects(f.controller.sync(), /没有可粘贴的图片或文本/);
+      assert.equal(f.reads.includes("read"), false, "an explicit paste must not make the native side read files");
+      assert.deepEqual(f.sent, [{ text: "host initial" }, { text: "" }]);
+      assert.deepEqual(f.released, deferFiles ? [] : ["host selection"]);
+      assert.equal(f.socket.readyState, 1);
+      f.host({ text: "later text" });
+      await f.controller.sync();
+      assert.deepEqual(f.sent.at(-1), { text: "later text" });
+    } finally { f.controller.dispose(); }
+  });
+}
+
+test("text and images remain required for a clipboard connection", async () => {
+  for (const formats of [["text", "files"], ["png", "files"], []]) {
+    const f = fixture({ formats });
+    try {
+      await settle();
+      assert.deepEqual(f.sent, []);
+      assert.equal(f.active.at(-1), false);
+    } finally { f.controller.dispose(); }
+  }
 });
 
 test("external clipboard revision bumps with identical content or native unchanged marker do not re-send", async () => {
