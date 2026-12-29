@@ -54,6 +54,7 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			"6bb9f74d083e7cf6051491f5f4c16d7004d1b2af85759197d1cb32047a4a2d1e", // 0.1.0
 			"bb98aab794de583f07cf55eaaa4dafbbc3c11652e78e15e4830202fdcae502d3", // 0.1.1
 			"ef97c92feeed39e70b9ae3319aafa1ac0c36b6e4efe599df204288ebd4a10a6c", // 0.1.2
+			"4837a4b66df205aa65df215f109ae248209d69c6c0c18a9122176aa9d2f456d5", // 0.1.4
 		},
 		httpsHosts: []string{"antigravity-hub-auto-updater-974169037036.us-central1.run.app", "storage.googleapis.com"},
 	},
