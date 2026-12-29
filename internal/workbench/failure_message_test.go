@@ -95,6 +95,18 @@ func TestDirectoryProbeFailureOffersRetry(t *testing.T) {
 	}
 }
 
+func TestShareWriteFailureOffersWriteChecks(t *testing.T) {
+	for _, output := range []string{
+		"Error: could not write to the shared directory in VM 'proj'.",
+		"Error: could not verify directory access in VM 'proj': could not write to the shared directory on the host: /private/data",
+	} {
+		message := executionFailure("启动环境", errors.New("exit status 1"), output).Error()
+		if !strings.Contains(message, "写入") || !strings.Contains(message, "权限") || strings.Contains(message, "脱挂") || strings.Contains(message, "/private") {
+			t.Fatalf("wrong write failure advice: %s", message)
+		}
+	}
+}
+
 func TestPendingStartupOffersWait(t *testing.T) {
 	message := executionFailure("启动环境", errors.New("exit status 1"), vm.ErrStartPending.Error()).Error()
 	if !strings.Contains(message, "启动状态待确认") || !strings.Contains(message, "已有进程") {

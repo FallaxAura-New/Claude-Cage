@@ -26,6 +26,10 @@ var ErrUnmountable = errors.New("a share the backend cannot take as written")
 // consumed by the workbench.
 const DirectoryProbeFailure = "could not verify directory access in VM"
 
+// ShareWriteFailure identifies a failed probe write in CLI output without
+// claiming that the share is unmounted or configured read-only.
+const ShareWriteFailure = "could not write to the shared directory"
+
 // ErrLimaOverrides is returned while the backend's own config would add to
 // what agent-vm sets for every VM (Lima's _config/default.yaml and
 // override.yaml).

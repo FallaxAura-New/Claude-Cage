@@ -656,6 +656,10 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 				s.warnf("Error: --readonly was requested but not applied. Aborting.")
 				return errStop
 			}
+		case wantWritable && wasRunning:
+			// A visible host marker and a failed write do not establish
+			// a lost mount. Even --repair must preserve existing sessions.
+			return s.shareWriteError()
 		case wantWritable:
 			s.warnf("Project mount is not writable; repairing...")
 		}
@@ -679,7 +683,7 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 			case probe.writable == "lost":
 				s.warnf("Error: the project share did not mount in VM '%s':\n  %s\nLima's log: %s", s.name, s.dir, filepath.Join(LimaHome(s.state), s.name, "ha.stderr.log"))
 			case wantWritable:
-				s.warnf("Error: project directory is still not writable inside the VM:\n  %s\nThe host mount failed to attach. Try 'agent-vm --reset <command>'\nto re-clone the VM from the base template.", s.dir)
+				return s.shareWriteError()
 			default:
 				s.warnf("Error: failed to mount the project directory read-only:\n  %s", s.dir)
 			}
@@ -733,6 +737,11 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 		}
 	}
 	return nil
+}
+
+func (s *start) shareWriteError() error {
+	s.warnf("Error: %s in VM '%s'. Check the directory permissions and free disk space, then retry.", vm.ShareWriteFailure, s.name)
+	return errStop
 }
 
 // repairLostShare decides whether a missing project share may be put back

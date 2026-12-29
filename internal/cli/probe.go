@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
@@ -26,11 +27,16 @@ type probeResult struct {
 
 // The guest's side of the probe, its arguments the project's path, the
 // project's env file and runtime script (by their paths in the VM), and the
-// token the host put in the project.
+// token the host put in the project. A read-only host directory may
+// require checking the SSHFS mount itself instead of a new file.
 const probeScript = `
 (umask 077 && rm -f "$HOME/.agent-vm.env" && { cat; [ -z "$2" ] || [ ! -f "$2" ] || awk "{ sub(/\r\$/, \"\"); print }" "$2"; } > "$HOME/.agent-vm.env") && echo env-ok
 [ -z "$3" ] || [ ! -f "$3" ] || echo runtime-found
-[ -z "$4" ] || [ ! -f "$1/$4" ] || echo share-ok
+if [ "$4" = readonly ]; then
+    [ "$(findmnt -rn --nocanonicalize -o FSTYPE --mountpoint "$1")" = fuse.sshfs ] && [ -d "$1/." ] && echo share-ok
+elif [ -n "$4" ] && [ -f "$1/$4" ]; then
+    echo share-ok
+fi
 p="$1/.agent-vm-write-probe.$$"
 if touch "$p" 2>/dev/null; then
     rm -f "$p" && echo probe-writable
@@ -61,7 +67,7 @@ func (s *start) verifyShare(payload, guestEnv, guestRuntime, want string) (probe
 	if err == nil {
 		err = errors.New("guest replies did not confirm a consistent mount state")
 	}
-	s.warnf("Error: %s '%s': %v. Check the guest connection and retry.", vm.DirectoryProbeFailure, s.name, err)
+	s.warnf("Error: %s '%s': %v. Check the shared directory and guest connection, then retry.", vm.DirectoryProbeFailure, s.name, err)
 	return probeResult{}, errStop
 }
 
@@ -78,13 +84,26 @@ func (s *start) verifyShare(payload, guestEnv, guestRuntime, want string) (probe
 //     nothing.
 func (s *start) probe(payload, guestEnv, guestRuntime string) (probeResult, error) {
 	token := ""
+	var markerErr error
 	if !s.opts.Scratch {
-		t := fmt.Sprintf(".agent-vm-probe.%d.%d", os.Getpid(), rand.IntN(1e9))
+		token = fmt.Sprintf(".agent-vm-probe.%d.%d", os.Getpid(), rand.IntN(1e9))
+		path := filepath.Join(s.dir, token)
 		// Never through something already there.
-		if f, err := os.OpenFile(filepath.Join(s.dir, t), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644); err == nil {
-			f.Close()
-			token = t
-			defer os.Remove(filepath.Join(s.dir, t))
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			defer os.Remove(path)
+			if err := f.Close(); err != nil {
+				return probeResult{}, fmt.Errorf("%s on the host: %w", vm.ShareWriteFailure, err)
+			}
+		} else {
+			markerErr = fmt.Errorf("%s on the host: %w", vm.ShareWriteFailure, err)
+			if !s.opts.ReadOnly || !(errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS)) {
+				return probeResult{}, markerErr
+			}
+			if info, err := os.Stat(s.dir); err != nil || !info.IsDir() {
+				return probeResult{}, markerErr
+			}
+			token = "readonly"
 		}
 	}
 	in := ""
@@ -122,6 +141,10 @@ func (s *start) probe(payload, guestEnv, guestRuntime string) (probeResult, erro
 		return probeResult{}, errors.New("guest probe did not return a complete result")
 	}
 	if token != "" && !slices.Contains(lines, "share-ok") {
+		if markerErr != nil {
+			// Without a host marker we cannot conclude the share was lost.
+			return probeResult{}, markerErr
+		}
 		r.writable = "lost"
 	}
 	if !slices.Contains(lines, "env-ok") {
