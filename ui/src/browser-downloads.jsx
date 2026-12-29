@@ -1,5 +1,6 @@
 import React, {
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -189,6 +190,17 @@ export function useDesktopFiles(ready, onStatus, nativeDesktops, windowVisible =
   return files;
 }
 
+function matchesInstance(entry) {
+  const { mode, instance_id } = getClientContext();
+  return mode === "remote"
+    ? Boolean(instance_id) && entry.instance_id === instance_id
+    : !entry.instance_id;
+}
+
+// Keep native receipts private to this dispatch. A plain window event can
+// request a refresh, but its detail must never supply a local file path.
+const saveReceipts = new WeakMap();
+
 async function saveDownload(item) {
   if (!nativeAvailable()) {
     const link = document.createElement("a");
@@ -199,14 +211,22 @@ async function saveDownload(item) {
     link.click();
     return;
   }
+  const connection = getClientContext().connection_id;
   const result = await native("saveBrowserDownload", {
     id: item.id,
     name: item.name,
   });
-  if (result?.path)
-    window.dispatchEvent(
-      new CustomEvent("cage-download-saved", { detail: result }),
-    );
+  if (result && typeof result === "object" && !result.canceled) {
+    const { id, name, path } = result;
+    const copy = id === item.id && matchesInstance(result) &&
+      typeof name === "string" && name && typeof path === "string" && path
+      ? { id, name, path }
+      : { id: item.id, name: item.name, path: "", verifyPath: true };
+    const event = new CustomEvent("cage-download-saved", { detail: result });
+    saveReceipts.set(event, { connection, copy });
+    window.dispatchEvent(event);
+    saveReceipts.delete(event);
+  }
   return result;
 }
 
@@ -218,6 +238,33 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     ? downloads.length > 0
     : open || downloads.some((item) => item.state === "failed");
   const reread = useRef(null);
+  // Keep listening when the panel closes mid-save, without scanning history.
+  const onSaved = useEffectEvent(event => {
+    const receipt = saveReceipts.get(event);
+    if (receipt) {
+      const { connection, copy } = receipt;
+      if (connection !== getClientContext().connection_id) return;
+      const live = downloads.some(item => item.id === copy.id);
+      if (sessionOnly && !live) return;
+      setHistory(previous => {
+        if (!live && !previous.saved.some(item => item.id === copy.id)) return previous;
+        return { ...previous, saved: [copy, ...previous.saved.filter(item => item.id !== copy.id)] };
+      });
+    } else {
+      // A refresh hint has no trusted target. Keep the rows, but wait for a
+      // successful lookup before allowing an ID to open a different file.
+      setHistory(({ saved }) => ({
+        saved: saved.map(item => ({ ...item, verifyPath: true })),
+        state: "loading",
+      }));
+    }
+    reread.current?.();
+  });
+  useEffect(() => {
+    const saved = event => onSaved(event);
+    window.addEventListener("cage-download-saved", saved);
+    return () => window.removeEventListener("cage-download-saved", saved);
+  }, []);
   // Declared before the reader so opening an idle list reads only once.
   useEffect(() => {
     if (open) reread.current?.();
@@ -234,7 +281,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
         const value = await api("/browser/files/saved", undefined, "GET", {}, { signal });
         if (signal.aborted) return;
         if (!Array.isArray(value)) throw new TypeError("Invalid download history");
-        setHistory({ saved: value, state: "ready" });
+        setHistory({ saved: value.filter(matchesInstance), state: "ready" });
       } catch {
         // Keep live transfers and the last known copies if a refresh fails.
         if (!signal.aborted) setHistory(previous => ({ ...previous, state: "failed" }));
@@ -242,11 +289,9 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     };
     reread.current = refresh;
     refresh();
-    window.addEventListener("cage-download-saved", refresh);
     return () => {
       reread.current = null;
       request.abort();
-      window.removeEventListener("cage-download-saved", refresh);
     };
   }, [readSaved]);
   return history;
@@ -416,8 +461,9 @@ export function BrowserDownloads({
                     <strong title={item.name}>{item.name}</strong>
                     <p className="download-status">
                       <span className="download-state">
-                        {item.localSaved
-                          ? tr("已保存到本机")
+                        {item.verifyPath
+                          ? tr("状态待确认")
+                          : item.localSaved ? tr("已保存到本机")
                           : labels[item.state] ? tr(labels[item.state]) : tr("状态待确认")}
                         {item.state === "downloading" &&
                           item.totalBytes > 0 &&
@@ -468,7 +514,7 @@ export function BrowserDownloads({
                           </button>
                         )}
                         {nativeAvailable() &&
-                          item.state === "saved" &&
+                          item.state === "saved" && item.path &&
                           (!remote || item.localSaved) &&
                           [
                             ["open", "打开文件"],
@@ -481,6 +527,8 @@ export function BrowserDownloads({
                                   : "icon-button download-reveal"
                               }
                               key={operation}
+                              disabled={retrying === item.id || item.verifyPath ||
+                                (!item.localSaved && historyState !== "ready")}
                               aria-label={tr(label)}
                               title={tr(label)}
                               onClick={async () => {
