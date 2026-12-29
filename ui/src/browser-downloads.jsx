@@ -223,6 +223,10 @@ function useDownloadSaved(onSaved) {
   }, []);
 }
 
+// A manual and an automatic Save As may overlap after the picker closes
+// while the native bridge is still writing the file.
+const pendingSaves = new Set();
+
 async function saveDownload(item) {
   if (!nativeAvailable()) {
     const link = document.createElement("a");
@@ -234,10 +238,13 @@ async function saveDownload(item) {
     return;
   }
   const connection = getClientContext().connection_id;
+  const key = `${connection}:${item.id}`;
+  if (pendingSaves.has(key)) return;
+  pendingSaves.add(key);
   const result = await native("saveBrowserDownload", {
     id: item.id,
     name: item.name,
-  });
+  }).finally(() => pendingSaves.delete(key));
   if (result && typeof result === "object" && !result.canceled) {
     const copy = downloadSource(item.id, result, "saved") ||
       { id: item.id, name: item.name, path: "", verifyPath: true };

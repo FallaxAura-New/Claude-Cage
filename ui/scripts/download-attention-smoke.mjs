@@ -15,12 +15,17 @@ const plugin = { name: "camoucat", kind: "host", display_name: "Camoucat 指纹�
 
 let records = [finished], saved = [], reads = 0, held = null, uploading = false;
 const saves = [];
+let writing;
 const { browser, page, errors } = await createWorkbench({
   nativeRequest: async (body) => {
     if (body.action !== "saveBrowserDownload") return null;
     saves.push(body);
     if (body.id === temporary.id || saved.some(item => item.id === body.id)) return { canceled: true };
     assert.equal(body.id, failed.id);
+    if (writing) {
+      writing.started.resolve();
+      await writing.finish.promise;
+    }
     saved = [copy];
     return copy;
   },
@@ -130,29 +135,40 @@ try {
   await settle(3);
   assert.equal(await warning.count(), 0);
 
-  // A pending upload delays the automatic chooser. The user can save first.
-  uploading = true;
-  await load([{ ...failed, state: "downloading", retryable: false, error: "" }], []);
-  await settle(0);
-  records = [failed];
-  await waitForReads(1);
-  await settle(1);
-  await warning.waitFor();
-  assert.equal(await trigger.getAttribute("title"), "有下载需要处理，点击查看");
-  assert.equal(await trigger.getAttribute("aria-description"), "有下载需要处理，点击查看");
-  await trigger.click();
-  await waitForReads(2);
-  await panel.getByRole("button", { name: "另存为…", exact: true }).click();
-  await panel.getByText(copy.path, { exact: true }).waitFor();
-  await waitForReads(3);
-  await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
-  await warning.waitFor({ state: "hidden" });
-  assert.equal(await trigger.getAttribute("aria-description"), null);
-  records = [failed, other];
-  uploading = false;
-  await warning.waitFor();
-  await settle(3);
-  assert.equal(saves.length, 1, "resuming an automatic chooser must not repeat the manual save");
+  // The upload can finish before or after the manual save returns its receipt.
+  for (const overlap of [false, true]) {
+    const before = saves.length;
+    writing = overlap && { started: Promise.withResolvers(), finish: Promise.withResolvers() };
+    uploading = true;
+    await load([{ ...failed, state: "downloading", retryable: false, error: "" }], []);
+    await settle(0);
+    records = [failed];
+    await waitForReads(1);
+    await settle(1);
+    await warning.waitFor();
+    assert.equal(await trigger.getAttribute("title"), "有下载需要处理，点击查看");
+    assert.equal(await trigger.getAttribute("aria-description"), "有下载需要处理，点击查看");
+    await trigger.click();
+    await waitForReads(2);
+    await panel.getByRole("button", { name: "另存为…", exact: true }).click();
+    if (writing) {
+      await writing.started.promise;
+      uploading = false;
+      await settle(2);
+      assert.equal(saves.length, before + 1, "the picker closed but the file is still being written");
+      writing.finish.resolve();
+    }
+    await panel.getByText(copy.path, { exact: true }).waitFor();
+    await waitForReads(3);
+    await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
+    await warning.waitFor({ state: "hidden" });
+    assert.equal(await trigger.getAttribute("aria-description"), null);
+    records = [failed, other];
+    uploading = false;
+    await warning.waitFor();
+    await settle(3);
+    assert.equal(saves.length, before + 1, "resuming an automatic chooser must not repeat the manual save");
+  }
 
   await load([failed], []);
   await waitForReads(1);
