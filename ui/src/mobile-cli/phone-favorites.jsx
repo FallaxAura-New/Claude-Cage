@@ -11,7 +11,7 @@ function webURL(value) {
   } catch { return null; }
 }
 
-export function PhoneFavorites({frame, navigate, onClose}) {
+export function PhoneFavorites({frame, navigate, onClose, onChanged}) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,6 +45,7 @@ export function PhoneFavorites({frame, navigate, onClose}) {
       setError(unsupported ? mobileText("这台电脑尚不支持共享收藏夹，请更新电脑端 Cage。") :
         body && !e.status ? mobileText("保存结果待确认，请刷新收藏夹。") : e.message);
     } finally {
+      if (body) onChanged();
       if (request.current === controller) {
         request.current = null;
         if (!controller.signal.aborted) setBusy(false);
