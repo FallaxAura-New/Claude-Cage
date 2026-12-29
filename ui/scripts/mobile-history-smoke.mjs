@@ -178,6 +178,44 @@ async function check(language) {
     { mode: "delete", url: first.url }, { mode: "delete", url: second.url },
     { mode: "clear", range: "hour" }, { mode: "clear", range: "hour" },
   ]);
+  // A gateway may lose the acknowledgement after the guest has cleared
+  // the range. Only a list request may follow, or a new visit is at risk.
+  items = [second];
+  await refresh.tap();
+  await remove(second).waitFor();
+  await button(panel, t("清除浏览历史")).tap();
+  const beforeClear = actions.length, beforeRead = lists.length;
+  nextWrite = route => {
+    items = [];
+    return route.fulfill({ status: 502, contentType: "text/plain", body: "客机返回的浏览历史无效" });
+  };
+  await confirm.tap();
+  await alert.waitFor();
+  assert.equal(await alert.textContent(), t("清除结果尚未确认，请刷新浏览历史。"));
+  assert.equal(await confirm.count(), 0);
+  assert.equal(await button(panel, t("清除浏览历史")).isDisabled(), true);
+  assert.equal(lists.length, beforeRead);
+  const later = { id: "later", title: "Sample B later", url: "https://later.example/" };
+  items = [later];
+  await refresh.tap();
+  await remove(later).waitFor();
+  assert.deepEqual(actions.slice(beforeClear), [{ mode: "clear", range: "hour" }]);
+  assert.deepEqual(lists.slice(beforeRead), ["B"]);
+
+  for (const [status, expected] of [
+    [400, "浏览历史请求无效，请检查参数后重试。"],
+    [404, "这台电脑尚不支持浏览历史，请更新电脑端 Cage。"],
+    [503, "删除结果尚未确认，请刷新浏览历史。"],
+  ]) {
+    nextWrite = route => route.fulfill({ status, contentType: "text/plain", body: "浏览历史请求无效，请检查参数后重试。" });
+    await remove(later).tap();
+    await alert.waitFor();
+    assert.equal(await alert.textContent(), t(expected));
+    await refresh.tap();
+    await remove(later).waitFor();
+  }
+  assert.deepEqual(actions.slice(beforeClear + 1), Array(3).fill({ mode: "delete", url: later.url }));
+
   // A slow old response cannot repopulate the list after a bookmark change.
   const sourceStarted = waitForHistory(body => body?.mode === "list" && body.limit === 50);
   const sourceGate = Promise.withResolvers();

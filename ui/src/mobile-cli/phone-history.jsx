@@ -92,7 +92,8 @@ export function PhoneHistory({ navigate, onClose, onChanged }) {
       if (controller.signal.aborted) return;
       setItems(null);
       setPending("");
-      setError(e.status ? historyError(e) : unconfirmed);
+      // The host also returns 502 if a completed write lost its acknowledgement.
+      setError(e.status >= 400 && e.status < 500 ? historyError(e) : unconfirmed);
     } finally {
       mutation.current = null;
       // The write may have reached the guest even if we lost its reply.
