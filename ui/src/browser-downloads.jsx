@@ -210,9 +210,18 @@ async function saveDownload(item) {
   return result;
 }
 
-function useDownloadHistory(open, sessionOnly, hasDownloads) {
+function useDownloadHistory(open, sessionOnly, downloads) {
   const [history, setHistory] = useState({ saved: [], state: "loading" });
-  const readSaved = sessionOnly ? hasDownloads : open;
+  // Save As leaves the guest record failed, so only the saved copies can tell
+  // whether a closed workbench list still needs attention.
+  const readSaved = sessionOnly
+    ? downloads.length > 0
+    : open || downloads.some((item) => item.state === "failed");
+  const reread = useRef(null);
+  // Declared before the reader so opening an idle list reads only once.
+  useEffect(() => {
+    if (open) reread.current?.();
+  }, [open]);
   useEffect(() => {
     if (!readSaved) return;
     let request;
@@ -231,13 +240,15 @@ function useDownloadHistory(open, sessionOnly, hasDownloads) {
         if (!signal.aborted) setHistory(previous => ({ ...previous, state: "failed" }));
       }
     };
+    reread.current = refresh;
     refresh();
     window.addEventListener("cage-download-saved", refresh);
     return () => {
+      reread.current = null;
       request.abort();
       window.removeEventListener("cage-download-saved", refresh);
     };
-  }, [open, readSaved]);
+  }, [readSaved]);
   return history;
 }
 
@@ -256,7 +267,7 @@ export function BrowserDownloads({
     panel = useRef();
   const [open, setOpen] = useState(false),
     [retrying, setRetrying] = useState("");
-  const { saved, state: historyState } = useDownloadHistory(open, sessionOnly, downloads.length > 0);
+  const { saved, state: historyState } = useDownloadHistory(open, sessionOnly, downloads);
   useLayoutEffect(() => {
     if (!open) return;
     const content = panel.current;
