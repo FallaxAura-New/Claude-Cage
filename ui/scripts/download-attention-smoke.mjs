@@ -13,10 +13,13 @@ const copy = { id: failed.id, name: failed.name, path: "/Users/test/Desktop/repo
 const plugin = { name: "camoucat", kind: "host", display_name: "Camoucat 指纹浏览器",
   enabled: true, supported: true, contributes: { host_browser: "camoucat" } };
 
-let records = [finished], saved = [], reads = 0, held = null;
+let records = [finished], saved = [], reads = 0, held = null, uploading = false;
+const saves = [];
 const { browser, page, errors } = await createWorkbench({
   nativeRequest: async (body) => {
     if (body.action !== "saveBrowserDownload") return null;
+    saves.push(body);
+    if (body.id === temporary.id || saved.some(item => item.id === body.id)) return { canceled: true };
     assert.equal(body.id, failed.id);
     saved = [copy];
     return copy;
@@ -33,9 +36,17 @@ const { browser, page, errors } = await createWorkbench({
       socket.onMessage(publish);
       publish();
     });
+    await page.route("**/api/input/files/desktop/requests", route => route.fulfill({
+      json: { uploads: uploading ? [{ id: "pending", desktop: "other", kind: "chooser" }] : [], downloads: [] },
+    }));
     await page.route("**/api/browser/tabs", route => route.fulfill({
       json: { tabs: state.tabs, active: state.active, downloads: records },
     }));
+    await page.route("**/api/browser/files/downloads/*", route => {
+      const id = route.request().url().split("/").at(-1);
+      const copy = saved.find(item => item.id === id);
+      return route.fulfill({ json: copy ? { ...copy, state: "saved" } : id === failed.id ? failed : temporary });
+    });
     await page.route("**/api/browser/files/saved", async route => {
       const snapshot = saved, gate = held;
       held = null;
@@ -60,6 +71,29 @@ const settle = async (count) => {
     await page.waitForResponse(response => response.url().includes("/api/input/files/desktop/requests"));
   assert.equal(reads, count, "background polling must not read download history");
 };
+// The original staged item can remain live after Save As changes the source.
+async function checkReplacement(trigger, panel, item) {
+  const newer = { id: item.id, name: "edited.txt", path: "/saved/edited.txt" };
+  const previous = saved, count = saves.length;
+  const gate = { release: Promise.withResolvers(), replied: Promise.withResolvers() };
+  saved = [...saved, newer];
+  held = gate;
+  await trigger.click();
+  await panel.getByText(item.name, { exact: true }).waitFor();
+  const save = panel.getByRole("button", { name: "另存为…", exact: true });
+  await save.click();
+  await save.waitFor();
+  assert.equal(saves.length, count, "do not copy edited content under the staged name");
+  await panel.getByText(newer.path).waitFor();
+  await panel.getByRole("status").filter({ hasText: "操作状态已变化" }).waitFor();
+  gate.release.resolve();
+  await gate.replied.promise;
+  await save.click();
+  await save.waitFor();
+  assert.deepEqual(saves[count], { action: "saveBrowserDownload", connection_id: "local", id: item.id, name: newer.name });
+  await page.keyboard.press("Escape");
+  saved = previous;
+}
 const workbenchURL = page.url();
 const load = async (nextRecords, nextSaved, gate = null) => {
   // Leave first so the previous page cannot read the next records.
@@ -96,8 +130,11 @@ try {
   await settle(3);
   assert.equal(await warning.count(), 0);
 
-  // A failure without a copy keeps its warning until Save As succeeds.
-  await load([failed], []);
+  // A pending upload delays the automatic chooser. The user can save first.
+  uploading = true;
+  await load([{ ...failed, state: "downloading", retryable: false, error: "" }], []);
+  await settle(0);
+  records = [failed];
   await waitForReads(1);
   await settle(1);
   await warning.waitFor();
@@ -112,8 +149,14 @@ try {
   await warning.waitFor({ state: "hidden" });
   assert.equal(await trigger.getAttribute("aria-description"), null);
   records = [failed, other];
+  uploading = false;
   await warning.waitFor();
   await settle(3);
+  assert.equal(saves.length, 1, "resuming an automatic chooser must not repeat the manual save");
+
+  await load([failed], []);
+  await waitForReads(1);
+  await checkReplacement(trigger, panel, failed);
 
   // A reply requested before Save As must not bring the warning back.
   const gate = { release: Promise.withResolvers(), replied: Promise.withResolvers() };
@@ -136,7 +179,11 @@ try {
   const session = page.getByRole("dialog", { name: "浏览器下载", exact: true });
   await session.getByText(temporary.name, { exact: true }).waitFor();
   assert.equal(await session.locator("article").count(), 1, "workbench records leaked into the host browser");
+  await session.getByRole("button", { name: "另存为…", exact: true }).click();
+  await session.getByRole("button", { name: "另存为…", exact: true }).waitFor();
+  assert.equal(saves.at(-1).name, temporary.name, "a real temporary stream still saves on first click");
   await session.getByRole("button", { name: "关闭面板", exact: true }).click();
+  await checkReplacement(page.getByRole("button", { name: "浏览器下载", exact: true }), session, temporary);
   await trigger.click();
   await panel.getByText(copy.path, { exact: true }).waitFor();
   assert.equal(await panel.locator("article").count(), 1, "host browser records leaked into the workbench");

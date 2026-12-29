@@ -33,19 +33,19 @@ export function useDownloadNotifications(
 ) {
   const previous = useRef(new Map());
   const mountedAt = useRef(Date.now());
-  const observed = useRef(new Set()),
-    prompted = useRef(new Set()),
-    queue = useRef(Promise.resolve());
+  const observed = useRef(new Map()), queue = useRef(Promise.resolve());
+  // A manual save can finish while an upload or another chooser delays the prompt.
+  useDownloadSaved(copy => {
+    if (copy?.path && observed.current.has(copy.id)) observed.current.set(copy.id, "saved");
+  });
   useEffect(() => {
     for (const item of downloads) {
       const sharedBrowserFile = item.target !== "desktop" && item.state === "saved" &&
         item.path && !isRemoteClient();
-      if (
+      if (!observed.current.has(item.id) && (
         ["downloading", "saving"].includes(item.state) ||
-        (item.target === "desktop" &&
-          Date.parse(item.startedAt) >= mountedAt.current)
-      )
-        observed.current.add(item.id);
+        (item.target === "desktop" && Date.parse(item.startedAt) >= mountedAt.current)
+      )) observed.current.set(item.id, "new");
       if (item.state === "failed" && previous.current.get(item.id)?.state !== "failed")
         onStatus(
           translate("“{0}”未能保存：{1}", item.name, item.error ? localizeBackendMessage(item.error, translate) : translate("请在下载列表中重试")),
@@ -67,16 +67,15 @@ export function useDownloadNotifications(
         nativeAvailable() &&
         !uploading &&
         item.autoPrompt !== false &&
-        observed.current.has(item.id) &&
-        !prompted.current.has(item.id) &&
+        observed.current.get(item.id) === "new" &&
         ((item.state === "saved" && !sharedBrowserFile) ||
           (item.target !== "desktop" &&
             item.state === "failed" &&
             item.retryable))
       ) {
-        prompted.current.add(item.id);
+        observed.current.set(item.id, "prompted");
         queue.current = queue.current
-          .then(() => saveDownload(item))
+          .then(() => observed.current.get(item.id) === "prompted" && saveDownload(item))
           .catch((error) => onStatus(error.message, "error"));
       }
     }
@@ -197,16 +196,32 @@ function matchesInstance(entry) {
     : !entry.instance_id;
 }
 
-function savedCopy(id, result) {
+function downloadSource(id, result, state = result?.state) {
   if (result?.id !== id || !matchesInstance(result)) return;
   const { name, path } = result;
-  if (typeof name === "string" && name && typeof path === "string" && path)
-    return { id, name, path };
+  if (typeof name !== "string" || !name) return;
+  if (state === "saved" && typeof path === "string" && path) return { id, name, path };
+  // Staged content can only be copied. The controller withholds its path.
+  if (!path && (state === "temporary" || (state === "failed" && result.retryable === true)))
+    return { id, name };
 }
 
 // Keep native receipts private to this dispatch. A plain window event can
 // request a refresh, but its detail must never supply a local file path.
 const saveReceipts = new WeakMap();
+
+function useDownloadSaved(onSaved) {
+  const receive = useEffectEvent(event => {
+    const receipt = saveReceipts.get(event);
+    if (!receipt || receipt.connection === getClientContext().connection_id)
+      onSaved(receipt?.copy);
+  });
+  useEffect(() => {
+    const saved = event => receive(event);
+    window.addEventListener("cage-download-saved", saved);
+    return () => window.removeEventListener("cage-download-saved", saved);
+  }, []);
+}
 
 async function saveDownload(item) {
   if (!nativeAvailable()) {
@@ -224,7 +239,7 @@ async function saveDownload(item) {
     name: item.name,
   });
   if (result && typeof result === "object" && !result.canceled) {
-    const copy = savedCopy(item.id, result) ||
+    const copy = downloadSource(item.id, result, "saved") ||
       { id: item.id, name: item.name, path: "", verifyPath: true };
     const event = new CustomEvent("cage-download-saved", { detail: result });
     saveReceipts.set(event, { connection, copy });
@@ -249,11 +264,8 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     }));
   };
   // Keep listening when the panel closes mid-save, without scanning history.
-  const onSaved = useEffectEvent(event => {
-    const receipt = saveReceipts.get(event);
-    if (receipt) {
-      const { connection, copy } = receipt;
-      if (connection !== getClientContext().connection_id) return;
+  useDownloadSaved(copy => {
+    if (copy) {
       const live = downloads.some(item => item.id === copy.id);
       if (sessionOnly && !live) return;
       if (live || history.saved.some(item => item.id === copy.id)) remember(copy);
@@ -267,11 +279,6 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     }
     reader.current?.refresh();
   });
-  useEffect(() => {
-    const saved = event => onSaved(event);
-    window.addEventListener("cage-download-saved", saved);
-    return () => window.removeEventListener("cage-download-saved", saved);
-  }, []);
   // Declared before the reader so opening an idle list reads only once.
   useEffect(() => {
     if (open) reader.current?.refresh();
@@ -284,12 +291,15 @@ function useDownloadHistory(open, sessionOnly, downloads) {
       request?.abort();
       request = new AbortController();
       const { signal } = request;
-      reader.current = { refresh, signal };
+      // A selected ID can be resolved before this older list arrives.
+      const checked = new Map();
+      reader.current = { refresh, signal, checked };
       try {
         const value = await api("/browser/files/saved", undefined, "GET", {}, { signal });
         if (signal.aborted) return;
         if (!Array.isArray(value)) throw new TypeError("Invalid download history");
-        setHistory({ saved: value.filter(matchesInstance), state: "ready" });
+        const saved = value.filter(entry => matchesInstance(entry) && !checked.has(entry.id));
+        setHistory({ saved: [...checked.values(), ...saved], state: "ready" });
       } catch {
         // Keep live transfers and the last known copies if a refresh fails.
         if (!signal.aborted) setHistory(previous => ({ ...previous, state: "failed" }));
@@ -301,19 +311,20 @@ function useDownloadHistory(open, sessionOnly, downloads) {
       request.abort();
     };
   }, [readSaved]);
-  // A live browser row can outlast its entry in the bounded history. Check
-  // only the selected ID and require a fresh click if its target changed.
+  // A live row may precede its receipt or outlast the bounded history.
   const verifyTarget = async item => {
-    const signal = reader.current?.signal;
-    if (!signal) return false;
+    if (!reader.current) return false;
+    const { signal, checked } = reader.current;
     const detail = await api(
       `/browser/files/downloads/${encodeURIComponent(item.id)}`, undefined, "GET", {}, { signal },
     );
     if (signal.aborted) return false;
-    const copy = detail?.state === "saved" && savedCopy(item.id, detail);
-    if (!copy) throw new Error(translate("下载文件不可用，请确认 Cage 已解锁且下载已完成"));
-    if (copy.name === item.name && copy.path === item.path) return true;
-    remember(copy);
+    const source = downloadSource(item.id, detail);
+    if (source && detail.state === item.state && source.name === item.name &&
+      source.path === (item.path || undefined)) return true;
+    if (!source?.path) throw new Error(translate("下载文件不可用，请确认 Cage 已解锁且下载已完成"));
+    checked.set(source.id, source);
+    remember(source);
     throw new Error(translate("操作状态已变化，请核对状态后重试。"));
   };
   return { ...history, verifyTarget };
@@ -333,18 +344,25 @@ export function BrowserDownloads({
   const trigger = useRef(),
     panel = useRef();
   const [open, setOpen] = useState(false),
-    [retrying, setRetrying] = useState("");
+    [retrying, setRetrying] = useState(""),
+    [notice, setNotice] = useState(null);
   const { saved, state: historyState, verifyTarget } = useDownloadHistory(open, sessionOnly, downloads);
   const act = async (item, operation) => {
     const save = operation === "save";
-    const check = !remote && item.state === "saved" && !item.localSaved;
-    if (save || check) setRetrying(save ? item.id : operation);
+    const check = !remote && !item.localSaved;
+    setNotice(null);
+    if (save || check) setRetrying(save ? `save:${item.id}` : operation);
     try {
-      if (check && (!(await verifyTarget(item)) || !panel.current)) return;
+      if (check) {
+        const matches = await verifyTarget(item).catch(error => {
+          if (error.name !== "AbortError") setNotice({ id: item.id, text: error.message });
+        });
+        if (!matches || !panel.current) return;
+      }
       if (save) await saveDownload(item);
       else await native("browserDownloadAction", { operation, id: item.id });
     } catch (error) {
-      if (error.name !== "AbortError") onStatus(error.message);
+      onStatus(error.message);
     } finally {
       if (save || check) setRetrying("");
     }
@@ -444,7 +462,10 @@ export function BrowserDownloads({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title={attention || label}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setNotice(null);
+          setOpen((value) => !value);
+        }}
       >
         <ArrowDownToLine size={16} />
         {(failed || unsaved) && !menu && <span className={failed ? "browser-download-warning" : "browser-download-warning hb-unsaved"} aria-hidden="true" />}
@@ -527,6 +548,7 @@ export function BrowserDownloads({
                         max={item.totalBytes > 0 ? item.totalBytes : 1}
                       />
                     )}
+                    {notice?.id === item.id && <p role="status">{notice.text}</p>}
                     {item.error && <p role="status">{localizeBackendMessage(item.error, tr)}</p>}
                     {item.openError && <p role="status">{localizeBackendMessage(item.openError, tr)}</p>}
                     {(item.state === "saved" || item.state === "temporary" || item.retryable) && (
@@ -539,7 +561,7 @@ export function BrowserDownloads({
                             onClick={() => act(item, "save")}
                           >
                             <Save size={13} />
-                            {retrying === item.id ? tr("正在保存…") : tr("另存为…")}
+                            {retrying === `save:${item.id}` ? tr("正在保存…") : tr("另存为…")}
                           </button>
                         )}
                         {nativeAvailable() &&
@@ -556,7 +578,7 @@ export function BrowserDownloads({
                                   : "icon-button download-reveal"
                               }
                               key={operation}
-                              disabled={retrying === item.id || item.verifyPath ||
+                              disabled={retrying === `save:${item.id}` || item.verifyPath ||
                                 (!item.localSaved && (historyState !== "ready" || Boolean(retrying)))}
                               aria-label={tr(label)}
                               title={tr(label)}
