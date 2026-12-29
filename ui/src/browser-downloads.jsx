@@ -197,6 +197,13 @@ function matchesInstance(entry) {
     : !entry.instance_id;
 }
 
+function savedCopy(id, result) {
+  if (result?.id !== id || !matchesInstance(result)) return;
+  const { name, path } = result;
+  if (typeof name === "string" && name && typeof path === "string" && path)
+    return { id, name, path };
+}
+
 // Keep native receipts private to this dispatch. A plain window event can
 // request a refresh, but its detail must never supply a local file path.
 const saveReceipts = new WeakMap();
@@ -217,11 +224,8 @@ async function saveDownload(item) {
     name: item.name,
   });
   if (result && typeof result === "object" && !result.canceled) {
-    const { id, name, path } = result;
-    const copy = id === item.id && matchesInstance(result) &&
-      typeof name === "string" && name && typeof path === "string" && path
-      ? { id, name, path }
-      : { id: item.id, name: item.name, path: "", verifyPath: true };
+    const copy = savedCopy(item.id, result) ||
+      { id: item.id, name: item.name, path: "", verifyPath: true };
     const event = new CustomEvent("cage-download-saved", { detail: result });
     saveReceipts.set(event, { connection, copy });
     window.dispatchEvent(event);
@@ -237,7 +241,13 @@ function useDownloadHistory(open, sessionOnly, downloads) {
   const readSaved = sessionOnly
     ? downloads.length > 0
     : open || downloads.some((item) => item.state === "failed");
-  const reread = useRef(null);
+  const reader = useRef(null);
+  const remember = (copy) => {
+    setHistory(previous => ({
+      ...previous,
+      saved: [copy, ...previous.saved.filter(item => item.id !== copy.id)],
+    }));
+  };
   // Keep listening when the panel closes mid-save, without scanning history.
   const onSaved = useEffectEvent(event => {
     const receipt = saveReceipts.get(event);
@@ -246,10 +256,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
       if (connection !== getClientContext().connection_id) return;
       const live = downloads.some(item => item.id === copy.id);
       if (sessionOnly && !live) return;
-      setHistory(previous => {
-        if (!live && !previous.saved.some(item => item.id === copy.id)) return previous;
-        return { ...previous, saved: [copy, ...previous.saved.filter(item => item.id !== copy.id)] };
-      });
+      if (live || history.saved.some(item => item.id === copy.id)) remember(copy);
     } else {
       // A refresh hint has no trusted target. Keep the rows, but wait for a
       // successful lookup before allowing an ID to open a different file.
@@ -258,7 +265,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
         state: "loading",
       }));
     }
-    reread.current?.();
+    reader.current?.refresh();
   });
   useEffect(() => {
     const saved = event => onSaved(event);
@@ -267,7 +274,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
   }, []);
   // Declared before the reader so opening an idle list reads only once.
   useEffect(() => {
-    if (open) reread.current?.();
+    if (open) reader.current?.refresh();
   }, [open]);
   useEffect(() => {
     if (!readSaved) return;
@@ -277,6 +284,7 @@ function useDownloadHistory(open, sessionOnly, downloads) {
       request?.abort();
       request = new AbortController();
       const { signal } = request;
+      reader.current = { refresh, signal };
       try {
         const value = await api("/browser/files/saved", undefined, "GET", {}, { signal });
         if (signal.aborted) return;
@@ -287,14 +295,28 @@ function useDownloadHistory(open, sessionOnly, downloads) {
         if (!signal.aborted) setHistory(previous => ({ ...previous, state: "failed" }));
       }
     };
-    reread.current = refresh;
     refresh();
     return () => {
-      reread.current = null;
+      reader.current = null;
       request.abort();
     };
   }, [readSaved]);
-  return history;
+  // A live browser row can outlast its entry in the bounded history. Check
+  // only the selected ID and require a fresh click if its target changed.
+  const verifyTarget = async item => {
+    const signal = reader.current?.signal;
+    if (!signal) return false;
+    const detail = await api(
+      `/browser/files/downloads/${encodeURIComponent(item.id)}`, undefined, "GET", {}, { signal },
+    );
+    if (signal.aborted) return false;
+    const copy = detail?.state === "saved" && savedCopy(item.id, detail);
+    if (!copy) throw new Error(translate("下载文件不可用，请确认 Cage 已解锁且下载已完成"));
+    if (copy.name === item.name && copy.path === item.path) return true;
+    remember(copy);
+    throw new Error(translate("操作状态已变化，请核对状态后重试。"));
+  };
+  return { ...history, verifyTarget };
 }
 
 export function BrowserDownloads({
@@ -312,7 +334,21 @@ export function BrowserDownloads({
     panel = useRef();
   const [open, setOpen] = useState(false),
     [retrying, setRetrying] = useState("");
-  const { saved, state: historyState } = useDownloadHistory(open, sessionOnly, downloads);
+  const { saved, state: historyState, verifyTarget } = useDownloadHistory(open, sessionOnly, downloads);
+  const act = async (item, operation) => {
+    const save = operation === "save";
+    const check = !remote && item.state === "saved" && !item.localSaved;
+    if (save || check) setRetrying(save ? item.id : operation);
+    try {
+      if (check && (!(await verifyTarget(item)) || !panel.current)) return;
+      if (save) await saveDownload(item);
+      else await native("browserDownloadAction", { operation, id: item.id });
+    } catch (error) {
+      if (error.name !== "AbortError") onStatus(error.message);
+    } finally {
+      if (save || check) setRetrying("");
+    }
+  };
   useLayoutEffect(() => {
     if (!open) return;
     const content = panel.current;
@@ -383,6 +419,7 @@ export function BrowserDownloads({
   const label = sessionOnly ? tr("浏览器下载") : tr("下载列表");
   const unsaved = items.some((item) => item.state === "temporary");
   const failed = items.some((item) => item.state === "failed" || item.openError);
+  const attention = failed ? tr("有下载需要处理，点击查看") : undefined;
   const labels = {
     downloading: "正在下载",
     temporary: "临时文件，关闭浏览器前请另存为。",
@@ -402,10 +439,11 @@ export function BrowserDownloads({
         }
         role={menu ? "menuitem" : undefined}
         aria-label={label}
+        aria-description={attention}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        title={failed ? tr("有下载需要处理，点击查看") : label}
+        title={attention || label}
         onClick={() => setOpen((value) => !value)}
       >
         <ArrowDownToLine size={16} />
@@ -497,17 +535,8 @@ export function BrowserDownloads({
                           item.target !== "desktop") && (
                           <button
                             className="download-text-action"
-                            disabled={Boolean(retrying)}
-                            onClick={async () => {
-                              setRetrying(item.id);
-                              try {
-                                await saveDownload(item);
-                              } catch (error) {
-                                onStatus(error.message);
-                              } finally {
-                                setRetrying("");
-                              }
-                            }}
+                            disabled={Boolean(retrying) || item.verifyPath}
+                            onClick={() => act(item, "save")}
                           >
                             <Save size={13} />
                             {retrying === item.id ? tr("正在保存…") : tr("另存为…")}
@@ -528,19 +557,10 @@ export function BrowserDownloads({
                               }
                               key={operation}
                               disabled={retrying === item.id || item.verifyPath ||
-                                (!item.localSaved && historyState !== "ready")}
+                                (!item.localSaved && (historyState !== "ready" || Boolean(retrying)))}
                               aria-label={tr(label)}
                               title={tr(label)}
-                              onClick={async () => {
-                                try {
-                                  await native("browserDownloadAction", {
-                                    operation,
-                                    id: item.id,
-                                  });
-                                } catch (error) {
-                                  onStatus(error.message);
-                                }
-                              }}
+                              onClick={() => act(item, operation)}
                             >
                               {operation === "reveal" ? (
                                 <FolderOpen size={16} />

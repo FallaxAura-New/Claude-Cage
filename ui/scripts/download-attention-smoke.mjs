@@ -102,6 +102,7 @@ try {
   await settle(1);
   await warning.waitFor();
   assert.equal(await trigger.getAttribute("title"), "有下载需要处理，点击查看");
+  assert.equal(await trigger.getAttribute("aria-description"), "有下载需要处理，点击查看");
   await trigger.click();
   await waitForReads(2);
   await panel.getByRole("button", { name: "另存为…", exact: true }).click();
@@ -109,6 +110,7 @@ try {
   await waitForReads(3);
   await panel.getByRole("button", { name: "关闭面板", exact: true }).click();
   await warning.waitFor({ state: "hidden" });
+  assert.equal(await trigger.getAttribute("aria-description"), null);
   records = [failed, other];
   await warning.waitFor();
   await settle(3);

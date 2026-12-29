@@ -42,6 +42,8 @@ try {
     return broken ? route.fulfill({ status: 503, contentType: "text/plain", body: failure })
       : route.fulfill({ json: { available: true, uploads: [], downloads: [], opens: [] } });
   });
+  // The fixture has no audio stream. Keep its warning out of the shared status bar.
+  await page.evaluate(() => localStorage.setItem("cage.audio", JSON.stringify({ muted: true })));
   state.status.ready = state.status.vm_running = true;
   await page.reload();
   await page.getByText(failure, { exact: false }).waitFor();

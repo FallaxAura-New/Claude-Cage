@@ -62,6 +62,9 @@ for (const platform of ["darwin", "win32", "linux"]) {
     await page.route("**/api/browser/files/saved", (route) =>
       route.fulfill({ json: [] }),
     );
+    await page.route("**/api/browser/files/downloads/report", route =>
+      route.fulfill({ json: downloads[0] }),
+    );
     await page.route("**/api/browser/download-retry", (route) => {
       calls.push({ action: "retry", ...route.request().postDataJSON() });
       return route.fulfill({ json: { ok: true } });
@@ -82,7 +85,8 @@ for (const platform of ["darwin", "win32", "linux"]) {
         .count(),
       1,
     );
-    for (const width of [1280, 375]) {
+    const widths = [1280, 375];
+    for (const width of widths) {
       await page.setViewportSize({ width, height: 850 });
       const before = await toolbar.boundingBox();
       await trigger.focus();
@@ -231,18 +235,11 @@ for (const platform of ["darwin", "win32", "linux"]) {
     await trigger.click();
     await panel.getByText("暂无下载", { exact: true }).waitFor();
     assert.equal(await panel.getByRole("status").count(), 0);
-    assert.ok(
-      calls.some(
-        (call) =>
-          call.action === "browserDownloadAction" && call.operation === "open",
-      ),
-    );
-    assert.ok(
-      calls.some(
-        (call) =>
-          call.action === "browserDownloadAction" &&
-          call.operation === "reveal",
-      ),
+    assert.deepEqual(
+      calls.filter(call => call.action === "browserDownloadAction").map(call =>
+        [call.connection_id, call.id, call.operation]),
+      widths.flatMap(() => [["local", "report", "open"], ["local", "report", "reveal"]]),
+      "a matching local target must still open and reveal on the first click",
     );
     assert.ok(calls.some((call) => call.action === "saveBrowserDownload"));
     assert.ok(

@@ -47,6 +47,9 @@ await page.route("**/api/browser/tabs", (route) =>
 await page.route("**/api/browser/files/saved", (route) =>
   route.fulfill({ json: saved }),
 );
+await page.route("**/api/browser/files/downloads/" + id, route =>
+  route.fulfill({ json: download }),
+);
 await page.route("**/api/browser/files/uploads/**", async (route) => {
   uploads.push({
     name: new URL(route.request().url()).searchParams.get("name"),

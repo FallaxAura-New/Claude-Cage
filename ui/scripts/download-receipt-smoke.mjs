@@ -11,6 +11,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
   const first = { id, name: "A.pdf", path: "/saved/A.pdf", ...instance };
   const next = { id, name: "B.pdf", path: "/saved/B.pdf", ...instance };
   let saved = first, reads = 0, holdSave, holdHistory;
+  let newer = [], detailReads = 0;
   const actions = [];
   const { browser, page, errors } = await createWorkbench({
     clientContext: remote ? {
@@ -36,7 +37,13 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
       await page.route("**/api/browser/files/saved", async route => {
         assert.equal(route.request().headers()["x-cage-connection"], connection);
         reads++;
-        await route.fulfill({ json: holdHistory ? await holdHistory.promise : [saved] });
+        await route.fulfill({ json: holdHistory ? await holdHistory.promise : [...newer, saved].slice(0, 100) });
+      });
+      await page.route("**/api/browser/files/downloads/" + id, route => {
+        assert.equal(route.request().headers()["x-cage-connection"], connection);
+        detailReads++;
+        const detail = detailReads === 1 ? { ...saved, id: "wrong-id" } : saved;
+        return route.fulfill({ json: { ...detail, state: "saved" } });
       });
     },
   });
@@ -103,6 +110,38 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
     await reopen();
     await panel.getByRole("status").waitFor({ state: "hidden" });
     assert.ok(await button("打开文件").isEnabled());
+    assert.equal(detailReads, 0, "a registered copy needs no lookup");
+    if (!closed) {
+      // Desktop exports can push B out of history while the browser still lists A.
+      newer = Array.from({ length: 99 }, (_, n) => ({
+        id: "other-" + n, name: n + ".txt", path: "/saved/" + n + ".txt", ...instance,
+      }));
+      const rows = panel.locator("article");
+      const row = rows.first();
+      await reopen();
+      await rows.nth(99).waitFor();
+      assert.equal(await row.locator(".download-path").getAttribute("title"), next.path);
+      newer.push({ ...newer[0], id: "last" });
+      await reopen();
+      await rows.nth(100).waitFor();
+      assert.equal(await row.locator(".download-path").getAttribute("title"), live.path);
+      assert.equal(detailReads, 0, "do not look up unrelated rows on list open");
+      const openFile = row.getByRole("button", { name: "打开文件", exact: true });
+      if (remote) {
+        assert.equal(await openFile.count(), 0, "cloud path cannot be opened locally");
+      } else {
+        const before = actions.length;
+        await openFile.click();
+        await page.getByText("下载文件不可用，请确认 Cage 已解锁且下载已完成").first().waitFor();
+        assert.equal(actions.length, before, "a mismatched detail must not authorize an action");
+        await openFile.click();
+        await row.getByText(next.path, { exact: true }).waitFor();
+        assert.equal(actions.length, before, "the displayed target changed; wait for a new click");
+        await openFile.click();
+        assert.equal(actions.length, before + 1);
+        assert.equal(detailReads, 2);
+      }
+    }
     assert.deepEqual(errors, []);
     console.log("PASS:", connection, closed ? "closed" : "open", "cancel, Save As during delayed/failed history, ID-only Open/Reveal and recovery");
   } finally {
