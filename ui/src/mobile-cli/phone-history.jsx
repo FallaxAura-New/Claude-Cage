@@ -14,12 +14,6 @@ function formatTime(timestamp) {
   }
 }
 
-function historyError(error) {
-  return error.status === 404 || error.status === 405
-    ? mobileText("这台电脑尚不支持浏览历史，请更新电脑端 Cage。")
-    : error.message;
-}
-
 export function PhoneHistory({ navigate, onClose, onChanged }) {
   const [items, setItems] = useState(null);
   const [list, setList] = useState({ query: "" });
@@ -52,7 +46,7 @@ export function PhoneHistory({ navigate, onClose, onChanged }) {
         setItems(next.items);
       } catch (e) {
         if (signal.aborted) return;
-        if (!list.after || accessDenied(e)) setError(historyError(e));
+        if (!list.after || accessDenied(e)) setError(e.message);
         else setError(list.after === "delete"
           ? mobileText("已删除历史记录，但未能重新读取列表。请刷新浏览历史。")
           : mobileText("已清除浏览历史，但未能重新读取列表。请刷新浏览历史。"));
@@ -92,7 +86,7 @@ export function PhoneHistory({ navigate, onClose, onChanged }) {
       setItems(null);
       setPending("");
       // The host also returns 502 if a completed write lost its acknowledgement.
-      setError(e.status >= 400 && e.status < 500 ? historyError(e) : unconfirmed);
+      setError(e.status >= 400 && e.status < 500 ? e.message : unconfirmed);
     } finally {
       mutation.current = null;
       // The write may have reached the guest even if we lost its reply.

@@ -3,7 +3,25 @@ import assert from "node:assert/strict";
 
 globalThis.location = { pathname: "/" };
 
-const { request, accessDenied } = await import("./mobile-cli/transport.mjs");
+const { request, browserRequest, accessDenied } = await import("./mobile-cli/transport.mjs");
+
+test("phone history distinguishes an outdated guest from a missing host route", async t => {
+  const guest = "当前客机暂不支持浏览历史，请在电脑上更新环境。";
+  const host = "这台电脑尚不支持浏览历史，请更新电脑端 Cage。";
+  let reply;
+  t.mock.method(globalThis, "fetch", async () => reply);
+  for (const [status, body, message] of [
+    [404, guest, guest],
+    [404, "404 page not found", host],
+    [405, "Method Not Allowed", host],
+    [502, "客机返回的浏览历史无效", "客机返回的浏览历史无效"],
+  ]) {
+    reply = new Response(body + "\n", { status });
+    await assert.rejects(browserRequest("/history", { body: { mode: "list" } }), { status, message });
+  }
+  reply = new Response("Not found", { status: 404 });
+  await assert.rejects(browserRequest("/favorites"), { status: 404, message: "Not found" });
+});
 
 test("mobile transport preserves actionable 423 account guidance and normalizes generic lock", async () => {
   const originalFetch = globalThis.fetch;

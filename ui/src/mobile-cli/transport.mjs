@@ -37,6 +37,12 @@ async function requestAPI(path, { body, signal, keepalive } = {}) {
       if (path.endsWith("/continue") && response.status === 409)
         message = httpErrorMessage(path, response.status, message, "text/plain", "POST", mobileText);
     }
+    // Both an old host and an old guest produce a 404. The paired link
+    // carries the host's plain-text guidance but no recovery header.
+    if (path === "/api/mobile/browser/history" && (response.status === 405 ||
+        (response.status === 404 && message !== "当前客机暂不支持浏览历史，请在电脑上更新环境。"))) {
+      message = mobileText("这台电脑尚不支持浏览历史，请更新电脑端 Cage。");
+    }
     const error = new Error(mobileBackendText(message) ||
       httpErrorMessage(path, response.status, "", "", "GET", mobileText));
     error.status = response.status;

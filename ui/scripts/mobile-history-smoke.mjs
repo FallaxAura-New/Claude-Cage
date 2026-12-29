@@ -216,19 +216,31 @@ async function check(language) {
   assert.deepEqual(actions.slice(beforeClear), [{ mode: "clear", range: "hour" }]);
   assert.deepEqual(lists.slice(beforeRead), ["B"]);
 
-  for (const [status, expected] of [
+  const guestUpdate = "当前客机暂不支持浏览历史，请在电脑上更新环境。";
+  const hostUpdate = "这台电脑尚不支持浏览历史，请更新电脑端 Cage。";
+  nextRead = route => route.fulfill({ status: 404, contentType: "text/plain", body: guestUpdate + "\n" });
+  await refresh.tap();
+  await alert.waitFor();
+  assert.equal(await alert.textContent(), t(guestUpdate));
+  await refresh.tap();
+  await remove(later).waitFor();
+
+  const failures = [
     [400, "浏览历史请求无效，请检查参数后重试。"],
-    [404, "这台电脑尚不支持浏览历史，请更新电脑端 Cage。"],
-    [503, "删除结果尚未确认，请刷新浏览历史。"],
-  ]) {
-    nextWrite = route => route.fulfill({ status, contentType: "text/plain", body: "浏览历史请求无效，请检查参数后重试。" });
+    [404, guestUpdate],
+    [404, "404 page not found", hostUpdate],
+    [405, "Method Not Allowed", hostUpdate],
+    [503, "浏览历史暂时不可用，请检查电脑上的环境。", "删除结果尚未确认，请刷新浏览历史。"],
+  ];
+  for (const [status, body, expected = body] of failures) {
+    nextWrite = route => route.fulfill({ status, contentType: "text/plain", body: body + "\n" });
     await remove(later).tap();
     await alert.waitFor();
     assert.equal(await alert.textContent(), t(expected));
     await refresh.tap();
     await remove(later).waitFor();
   }
-  assert.deepEqual(actions.slice(beforeClear + 1), Array(3).fill({ mode: "delete", url: later.url }));
+  assert.deepEqual(actions.slice(beforeClear + 1), Array(failures.length).fill({ mode: "delete", url: later.url }));
 
   // A slow old response cannot repopulate the list after a bookmark change.
   const sourceStarted = waitForHistory(body => body?.mode === "list" && body.limit === 50);
