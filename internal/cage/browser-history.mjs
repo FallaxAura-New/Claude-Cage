@@ -182,7 +182,9 @@ export class PhoneHistoryStore {
   async read(profile) {
     const path = this.file(profile);
     try {
-      const parsed = JSON.parse(await readFile(path, "utf8"));
+      // A lossy UTF-8 read can replace damaged title bytes and still parse as valid JSON.
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      const parsed = JSON.parse(decoder.decode(await readFile(path)));
       if (Array.isArray(parsed?.items)) {
         return sanitizeItems(parsed.items, phoneHistoryLimit).sort((a, b) => b.lastVisitTime - a.lastVisitTime);
       }

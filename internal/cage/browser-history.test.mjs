@@ -158,7 +158,10 @@ test("failed phone history reads never turn into an empty list or a replacement 
   const original = await readFile(path, "utf8");
 
   const unavailable = { status: 503, message: "浏览历史暂时不可用，请重试" };
-  for (const data of [original.slice(0, -1), "", "null", "[]", "{}", '{"items":{}}']) {
+  // Corrupt one byte of a title without breaking the surrounding JSON.
+  const invalidUTF8 = Buffer.from(original);
+  invalidUTF8[invalidUTF8.indexOf("First")] = 0xff;
+  for (const data of [original.slice(0, -1), "", "null", "[]", "{}", '{"items":{}}', invalidUTF8]) {
     await writeFile(path, data);
     // A background visit can be queued before the manual request returns.
     const attempts = [
@@ -169,7 +172,7 @@ test("failed phone history reads never turn into an empty list or a replacement 
       store.request(profile, { mode: "clear", range: "all" }),
     ];
     await Promise.all(attempts.map(call => assert.rejects(call, unavailable)));
-    assert.equal(await readFile(path, "utf8"), data);
+    assert.deepEqual(await readFile(path), Buffer.from(data));
   }
 
   await store.record(other, "https://example.org/other");
