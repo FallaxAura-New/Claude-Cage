@@ -64,6 +64,7 @@ import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTermina
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
+import { localizeProjectDetail } from "./project-messages.mjs";
 import { DesktopPanes, accountDisplayKey, useAccountDesktops, useRecentDisplays } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
@@ -96,6 +97,7 @@ import {
   moveItem,
   splitTab,
   projectName,
+  editorProjectName,
   projectGroups,
   togglePinnedProject,
   readProjectAppearances,
@@ -1980,7 +1982,7 @@ function App() {
     accountDesktops.canHide,
     terminalChoice,
   ]);
-  const project = tr(projectName(contentWorkspace, groups, tr("新项目")));
+  const project = projectName(contentWorkspace, groups, tr);
   const tabLayoutKey = status?.environment_identity_directory || status?.environment_directory || status?.workspace;
   const metadata = { ...(savedTabs[tabLayoutKey] || {}), ...(privateTabMetadata[tabLayoutKey] || {}) };
   for (const tab of tabs) {
@@ -2111,7 +2113,7 @@ function App() {
   const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
   const terminalStrip = id => openTerminals.length > 1 && <PaneTabs tabs={openTerminals} active={id}
     label={tr("终端")} onSelect={select} onReorder={reorderTerminal} title={item => {
-      const name = tr(projectName(item.workspace, groups));
+      const name = projectName(item.workspace, groups, tr);
       return name + " · " + tabName(item, metadata, name, tr);
     }} />;
   const terminalHeader = (tab, firstSplitPane) => {
@@ -2137,7 +2139,7 @@ function App() {
         }}
       />
     ) : null;
-    return <TerminalHeader tab={tab} tabs={tab && !firstSplitPane && terminalStrip(tab.id)} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
+    return <TerminalHeader tab={tab} tabs={tab && !firstSplitPane && terminalStrip(tab.id)} project={projectName(path, groups, tr)} metadata={metadata}
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={tab?.claude_account_source === "default"
         ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。" : detail}
       accountControl={accountControl}
@@ -2184,7 +2186,7 @@ function App() {
     <LoginReturn key={tab.id + ":" + tab.document} tab={tab} windows={loginWindows}
       tabs={browserTabs} select={select} focus={entry => accountDesktops.act(entry, "focus")} />
     {tab.kind === "editor" && <PaneTabs tabs={editorTabs} active={tab.id} label={tr("文件编辑器")}
-      title={item => metadata[item.id]?.title || tr(projectName(item.workspace, groups))} onSelect={select} />}
+      title={item => metadata[item.id]?.title || editorProjectName(item.workspace, groups, tr)} onSelect={select} />}
     {tab.kind === "editor" && <button className="editor-action" title={tr("恢复编辑器")} aria-label={tr("恢复编辑器")}
       disabled={recoveringEditor} onClick={() => recoverEditor(tab)}>
       <RefreshCw size={15} aria-hidden="true"/><span>{tr("恢复编辑器")}</span>
@@ -2806,9 +2808,9 @@ function App() {
                         <ul className="project-connection-errors">
                           {status.project_errors.map(({ path, message, recovery }) => (
                             <li key={path}>
-                              <strong>{tr(projectName(path, groups))}</strong>
+                              <strong>{projectName(path, groups, tr)}</strong>
                               <span className="project-error-path">{path}</span>
-                              <p>{tr(message)}</p>
+                              <p>{localizeProjectDetail(message, tr) ?? tr(message)}</p>
                               <ProjectRecovery recovery={recovery} disabled={!status.ready || busy}
                                 onRetry={() => setProjectDialog({ path })} onSettings={() => openSettings("project")} />
                             </li>

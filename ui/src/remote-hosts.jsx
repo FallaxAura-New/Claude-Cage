@@ -1000,7 +1000,7 @@ function Environment({ context, refresh, children }) {
           }
         >
           <div className="ssh-dialog-body">
-            <p>{tr("移除“")}{remove.name}{tr("”的本机连接配置？云端文件和任务会保留。")}</p>
+            <p>{tr("移除“{0}”的本机连接配置？云端文件和任务会保留。", remove.name)}</p>
             {error && <p role="alert">{tr(error)}</p>}
           </div>
         </Modal>

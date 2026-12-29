@@ -90,3 +90,37 @@ try {
 } finally {
   await browser.close();
 }
+
+// A grouped project can have multiple editors with the same project title.
+const members = ["/projects/client/src", "/projects/server/src", "/projects/新项目"];
+const grouped = await createWorkbench({
+  beforeNavigate: async (_page,state) => {
+    Object.assign(state.status, {
+      ready:true, vm_running:true, workspace:members[0], projects:members,
+      project_groups:[{ name:"设置", workspace:members[0], folders:members }],
+    });
+    state.settings.workspace = members[0];
+  },
+});
+try {
+  const {page,state,errors} = grouped;
+  const header = page.locator(".editor-header:visible");
+  for (const [index,path] of members.entries()) {
+    await page.locator(".sidebar-project-folders > button").nth(index).click();
+    await header.getByRole("button",{name:"恢复编辑器",exact:true}).waitFor();
+    assert.equal(state.tabs.find(tab => tab.id === state.active)?.workspace, path);
+  }
+  const tabs = header.getByRole("tab");
+  await tabs.nth(2).waitFor();
+  const names = ["client/src · 设置", "server/src · 设置", "新项目 · 设置"];
+  assert.deepEqual(await tabs.allTextContents(),names);
+  for (const [index,name] of names.entries()) {
+    await header.getByRole("tab",{name,exact:true}).click();
+    await header.getByRole("tab",{name,exact:true,selected:true}).waitFor();
+    assert.equal(state.tabs.find(tab => tab.id === state.active)?.workspace,members[index]);
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS editors in one project retain distinct, literal member labels");
+} finally {
+  await grouped.browser.close();
+}

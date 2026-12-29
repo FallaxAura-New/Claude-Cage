@@ -2764,10 +2764,37 @@ svg {
   font-size: 0.8571rem;
   color: var(--muted);
 }
+/* Keep Cancel and the destructive action visible at larger text sizes. */
+.modal:has(.project-form) {
+  width: min(100%, max(500px, 35rem));
+  overflow-wrap: anywhere;
+}
+.modal:has(.project-form) .modal-head {
+  min-height: 58px;
+  height: auto;
+  padding-block: 8px;
+}
+.modal:has(.project-form) .modal-footer,
+.project-remove-actions {
+  flex-wrap: wrap;
+}
+.modal:has(.project-form) .modal-footer .save-note {
+  min-width: min(100%, 8rem);
+}
+.modal:has(.project-form) .modal-footer button,
+.project-form button:not(.icon-button) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .project-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.project-form > p,
+.project-remove-confirm p {
+  text-wrap: pretty;
 }
 .project-form > label {
   font-size: 0.9286rem;
