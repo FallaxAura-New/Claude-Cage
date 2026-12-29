@@ -569,8 +569,8 @@ export function BrowserDownloads({
                     {item.openError && <p role="status">{localizeBackendMessage(item.openError, tr)}</p>}
                     {(item.state === "saved" || item.state === "temporary" || item.retryable) && (
                       <div className="download-actions">
-                        {(item.state === "saved" ||
-                          item.target !== "desktop") && (
+                        {(item.state === "saved" || item.target !== "desktop") &&
+                          (!remote || item.liveDownload?.state !== "canceled") && (
                           <button
                             className="download-text-action"
                             disabled={Boolean(retrying) || item.verifyPath}
@@ -636,10 +636,10 @@ export function BrowserDownloads({
                             {retrying === item.id ? tr("正在重试…") : tr("重试保存")}
                           </button>
                         )}
-                        {item.retryable && item.target !== "desktop" && (
+                        {!sessionOnly && item.target !== "desktop" && (item.liveDownload || item).retryable && (
                           <button
                             className="download-text-action"
-                            disabled={!ready || Boolean(retrying)}
+                            disabled={!ready || Boolean(retrying) || item.verifyPath}
                             onClick={async () => {
                               setRetrying(`discard:${item.id}`);
                               try {
@@ -655,7 +655,7 @@ export function BrowserDownloads({
                           >
                             {retrying === `discard:${item.id}`
                               ? tr("正在丢弃…")
-                              : tr("丢弃文件")}
+                              : item.localSaved ? tr("丢弃客机暂存文件") : tr("丢弃文件")}
                           </button>
                         )}
                       </div>

@@ -14,7 +14,7 @@ const plugin = { name: "camoucat", kind: "host", display_name: "Camoucat 指纹�
   enabled: true, supported: true, contributes: { host_browser: "camoucat" } };
 
 let records = [finished], saved = [], reads = 0, held = null, uploading = false;
-const saves = [];
+const saves = [], discards = [];
 let writing;
 const { browser, page, errors } = await createWorkbench({
   nativeRequest: async (body) => {
@@ -47,6 +47,11 @@ const { browser, page, errors } = await createWorkbench({
     await page.route("**/api/browser/tabs", route => route.fulfill({
       json: { tabs: state.tabs, active: state.active, downloads: records },
     }));
+    await page.route("**/api/browser/download-discard", route => {
+      discards.push(route.request().postDataJSON());
+      records = [{ ...failed, state: "canceled", retryable: false }];
+      return route.fulfill({ json: { ok: true } });
+    });
     await page.route("**/api/browser/files/downloads/*", route => {
       const id = route.request().url().split("/").at(-1);
       const copy = saved.find(item => item.id === id);
@@ -203,6 +208,16 @@ try {
   await trigger.click();
   await panel.getByText(copy.path, { exact: true }).waitFor();
   assert.equal(await panel.locator("article").count(), 1, "host browser records leaked into the workbench");
+  assert.equal(await warning.count(), 0);
+
+  // A local copy leaves the failed guest download occupying a recovery slot.
+  const discard = panel.getByRole("button", { name: "丢弃客机暂存文件", exact: true });
+  assert.deepEqual(discards, [], "saving must not delete the guest file");
+  await discard.click();
+  await panel.getByRole("button", { name: /丢弃/ }).waitFor({ state: "hidden" });
+  assert.deepEqual(discards, [{ id: failed.id }]);
+  assert.ok(await panel.getByText(copy.path, { exact: true }).isVisible());
+  assert.ok(await panel.getByRole("button", { name: "打开文件", exact: true }).isEnabled());
   assert.equal(await warning.count(), 0);
 
   assert.deepEqual(errors, []);
