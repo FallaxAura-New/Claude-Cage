@@ -403,7 +403,7 @@ function App() {
           : current.tool === "settings" || archived
             ? <section className="page-scroll mobile-session-settings" aria-label={mobileText("会话设置")}>
               <button className="action" onClick={leaveSettings}><ArrowLeft size={17} />{archived ? mobileText("返回设置") : mobileText("返回会话")}</button>
-              {archived ? <ArchivedSessions request={request} ready={catalog.ready}
+              {archived ? <ArchivedSessions request={request} ready={catalog.ready} locale={mobileLocale}
                 onRestored={id => {archivedSessions.current.delete(id); refreshAll();}} />
                 : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button></>}
             </section>

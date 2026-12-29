@@ -423,6 +423,30 @@ function App() {
   useEffect(() => {
     setFloatingPluginViews([]);
   }, [clientConnectionId]);
+  // The toggle that initiated the change is unmounted. Move focus only
+  // for explicit sidebar actions, never on startup or into a hidden pane.
+  const sidebarFocusPending = useRef(false);
+  const toggleSidebar = (collapsed) => {
+    sidebarFocusPending.current = true;
+    setSidebarCollapsed(collapsed);
+  };
+  React.useLayoutEffect(() => {
+    if (!sidebarFocusPending.current) return;
+    sidebarFocusPending.current = false;
+    if (document.activeElement !== document.body) return;
+    const selector = sidebarCollapsed ? ".sidebar-expand" : ".workspace-sidebar .sidebar-brand";
+    const target = Array.from(document.querySelectorAll(selector))
+      .find(button => !button.closest("[inert]") && button.getClientRects().length);
+    target?.focus({ preventScroll: true });
+  }, [sidebarCollapsed]);
+  const dismissSidebarOverlay = (collapse = setSidebarCollapsed) => {
+    // Temporary dismissal must not overwrite the saved sidebar preference.
+    if (window.matchMedia("(max-width: 520px)").matches) collapse(true);
+  };
+  const showManagementPage = (page) => {
+    setManagementPage(page);
+    dismissSidebarOverlay();
+  };
   const openPluginView = (page) => {
     if (page.floating) {
       setFloatingPluginViews(current =>
@@ -430,16 +454,16 @@ function App() {
           ? current.filter(key => key !== page.key)
           : [...current, page.key],
       );
-      if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+      dismissSidebarOverlay();
       return;
     }
     if (currentClient.migration_pending && page.plugin === "environment-import") {
-      setManagementPage("ssh-migration");
+      showManagementPage("ssh-migration");
       return;
     }
     if (page.kind === "host-browser") setHostBrowserMounted(true);
-    setPluginView(page.key); setManagementPage("plugin-view");
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    setPluginView(page.key);
+    showManagementPage("plugin-view");
   };
   const focusFloatingPluginView = (key) => {
     setFloatingPluginViews(current => {
@@ -458,8 +482,8 @@ function App() {
       setManagementPage((current) => current === "plugins" ? "" : current);
       return;
     }
-    setPluginPage(page); setManagementPage("plugins");
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    setPluginPage(page);
+    showManagementPage("plugins");
   };
   const leavePlugins = () => {
     openPluginPage(null);
@@ -509,8 +533,14 @@ function App() {
     setDefaultDesktopStopped(true);
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
+  const showDesktop = () => {
+    setManagementPage("");
+    setHome(false);
+    setDesktopOpen(true);
+    dismissSidebarOverlay();
+  };
   const accountDesktops = useAccountDesktops(
-    () => {setManagementPage(""); setHome(false); setDesktopOpen(true);},
+    showDesktop,
     () => {setDesktopOpen(false); setHome(true);},
     notify,
     (...args) => confirm(...args),
@@ -735,7 +765,7 @@ function App() {
     if (tab?.kind === "terminal") {
       setSelectedProject(tab.workspace);
       if (focusContent) {
-        if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+        dismissSidebarOverlay();
         // Release the tab on activation. Arrow navigation keeps its focus for F2.
         if (document.activeElement?.matches('[role="tab"]')) document.activeElement.blur();
         terminalControls.current.get(id)?.focus();
@@ -946,9 +976,7 @@ function App() {
       if (entry) return accountDesktops.act(entry, "start");
     }
     accountDesktops.clear();
-    setManagementPage("");
-    setHome(false);
-    setDesktopOpen(true);
+    showDesktop();
   };
   const openAccountDesktop = async (profile, existingOnly = false) => {
     if (!existingOnly) return accountDesktops.act({ id: profile.id }, "start", false, true);
@@ -1001,7 +1029,7 @@ function App() {
     }
     setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
       t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    dismissSidebarOverlay();
     setSelectedProject(result.workspace);
     setDesktopOpen(false);
     setHome(false);
@@ -1071,7 +1099,7 @@ function App() {
     setTailnetLogin(null);
     const result = await action("/browser/editor", { workspace: path });
     if (result) {
-      if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+      dismissSidebarOverlay();
       setManagementPage("");
       setDesktopOpen(false);
       setHome(false);
@@ -2099,7 +2127,7 @@ function App() {
     resolve(value === true && activeDialog.check ? { checked: Boolean(activeDialog.checked) } : value);
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
-    <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
+    <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, toggleSidebar)} />;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
     if (visibleTerminalTree) setTerminalGroups(previous => previous.filter(tree => !containsPane(tree, tab.id)));
     setLayout({ active: tab.id });
@@ -2373,7 +2401,7 @@ function App() {
         {!sidebarCollapsed && (
           <>
           <WorkspaceSidebar
-            onClaudeAccounts={() => setManagementPage("claude-accounts")}
+            onClaudeAccounts={() => showManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
@@ -2411,7 +2439,12 @@ function App() {
             running={running}
             runtimeLabel={runtimeLabel}
             network={network}
-            onHome={() => { setManagementPage(""); setDesktopOpen(false); setHome(true); }}
+            onHome={() => {
+              setManagementPage("");
+              setDesktopOpen(false);
+              setHome(true);
+              dismissSidebarOverlay(toggleSidebar);
+            }}
             onOpenProject={(path = "") => setProjectDialog({ path })}
             onSelect={select}
             onClose={closeTab}
@@ -2435,10 +2468,7 @@ function App() {
             onNewTerminal={newTerminal}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}
-            onTailscale={() => {
-              setManagementPage("tailscale");
-              if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
-            }}
+            onTailscale={() => showManagementPage("tailscale")}
             desktopOpen={!managementPage && desktopOpen}
             onClaudeWeb={() => openBrowserPage("https://claude.ai/")}
             defaultDesktopRunning={defaultDesktopRunning}
@@ -2453,7 +2483,7 @@ function App() {
             onAccountStatus={notify}
             onSafety={() => setSafetyOpen(true)}
             onCollapse={() =>
-              persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
+              persist("cage-sidebar-collapsed", true, toggleSidebar)
             }
           />
           <div

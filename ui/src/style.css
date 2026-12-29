@@ -1670,10 +1670,22 @@ svg {
 }
 .sidebar-navigation {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  overflow-y: auto;
   gap: 2px;
   padding: 8px 0 10px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line-subtle);
+}
+.sidebar-navigation > .sidebar-link,
+.sidebar-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.sidebar-navigation > .sidebar-link > svg {
+  flex: none;
 }
 .sidebar-nav-divider {
   height: 1px;
@@ -1746,7 +1758,8 @@ svg {
 }
 .sidebar-scroll {
   flex: 1;
-  min-height: 0;
+  /* Keep the project heading and a row reachable even with long navigation labels. */
+  min-height: min(96px, 25vh);
   overflow-y: auto;
   overflow-x: clip;
   margin-inline-end: -12px;
@@ -2379,6 +2392,7 @@ svg {
   white-space: normal;
 }
 .sidebar-bottom {
+  grid-template-columns: minmax(0, 1fr);
   padding: 8px 0 10px;
   border-top: 1px solid var(--line-subtle);
   display: grid;
@@ -2591,6 +2605,7 @@ svg {
    starts (system picker, errors) grows downwards instead of re-centring the
    logo and title. */
 .welcome-content:has(> .welcome-status) {
+  min-width: 0;
   align-self: start;
   margin-top: clamp(0px, 100vh - 535px, 50vh - 195px);
 }
@@ -2631,6 +2646,10 @@ svg {
 .welcome-status > .onboarding-steps {
   margin: 0;
 }
+.welcome-status > .welcome-subtitle {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 .welcome-subtitle {
   font-size: 0.9286rem;
   line-height: 1.65;
@@ -2638,7 +2657,8 @@ svg {
   color: var(--muted);
 }
 .start-project-box {
-  text-align: left;
+  container: start-project / inline-size;
+  text-align: start;
   border: 1px solid var(--line);
   border-radius: 15px;
   background: var(--paper);
@@ -2701,10 +2721,22 @@ svg {
 }
 .start-project-row .primary {
   flex: none;
+  max-width: 50%;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   border-radius: 9px;
   padding: 8px 16px;
   min-height: 38px;
   font-size: 0.9286rem;
+}
+.start-project-row .primary > svg {
+  flex: none;
+}
+/* Give the action its own line when the card is narrow or text is enlarged. */
+@container start-project (max-width: 24rem) {
+  .start-project-row { flex-direction: column; align-items: stretch; }
+  .start-project-row .primary { max-width: 100%; }
 }
 .environment-shield-badge {
   width: 40px;
@@ -3236,10 +3268,12 @@ svg {
   align-items: center;
   gap: 13px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .environment-summary-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 3px;
   min-width: 0;
 }
@@ -3247,10 +3281,7 @@ svg {
   color: var(--strong);
   font-weight: 560;
   font-size: 1rem;
-  /* One line: the button beside it changes width while the environment starts. */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 .environment-summary small {
   color: var(--muted);
