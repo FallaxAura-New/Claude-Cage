@@ -19,7 +19,7 @@ import (
 
 // Accept the tunnel but never answer its ClientHello. Only EOF at the proxy
 // proves the caller has actually released the slot.
-func stallTunnel(w http.ResponseWriter, closed chan struct{}) {
+func stallTunnel(w http.ResponseWriter, started, closed chan struct{}) {
 	c, b, err := w.(http.Hijacker).Hijack()
 	if err != nil {
 		return
@@ -27,6 +27,14 @@ func stallTunnel(w http.ResponseWriter, closed chan struct{}) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
 	_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n\r\n")
+	// Wait for the client to consume the CONNECT response and start TLS.
+	// Canceling earlier can reset a socket with unread data instead of sending EOF.
+	if started != nil {
+		if _, err := b.Peek(1); err != nil {
+			return
+		}
+		close(started)
+	}
 	if _, err = io.Copy(io.Discard, b); err == nil {
 		close(closed)
 	}
@@ -36,7 +44,7 @@ func TestExitProbeFallbackReleasesUnfinishedHandshake(t *testing.T) {
 	closed := make(chan struct{})
 	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
-			stallTunnel(w, closed)
+			stallTunnel(w, nil, closed)
 			return
 		}
 		_, _ = io.WriteString(w, "8.8.8.8")
@@ -76,7 +84,7 @@ func TestDNSColdBurstReleasesUnfinishedHandshake(t *testing.T) {
 	closed := make(chan struct{})
 	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if attempts.Add(1) == 1 {
-			stallTunnel(w, closed)
+			stallTunnel(w, nil, closed)
 			return
 		}
 		time.Sleep(100 * time.Millisecond)

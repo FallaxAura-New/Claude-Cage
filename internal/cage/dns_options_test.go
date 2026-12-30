@@ -678,8 +678,7 @@ func TestMaintenanceReplacementRevokesPendingDNS(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		close(started)
-		stallTunnel(w, closed)
+		stallTunnel(w, started, closed)
 	}))
 	defer proxy.Close()
 	cfg := DefaultConfig()
@@ -704,7 +703,7 @@ func TestMaintenanceReplacementRevokesPendingDNS(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("maintenance DNS never reached the proxy")
+		t.Fatal("maintenance DNS never started TLS through the proxy")
 	}
 	begin()
 	select {
