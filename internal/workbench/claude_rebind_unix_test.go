@@ -76,9 +76,12 @@ printf '{"configDirectory":"%s","loggedIn":true,"authMethod":"claude.ai","apiPro
 			t.Fatalf("rebind %d after %v: %v", i+1, time.Since(start), err)
 		}
 	}
+	// Installing the channel has a separate deadline from the account probes.
+	allowSlowHostCLIChannel(t)
+	start := time.Now()
 	script, resumed, err := s.prepareTerminalConversation(project, record.Account, id, nil, "", "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("prepare conversation after %v: %v", time.Since(start), err)
 	}
 	if resumed.CLIID != record.CLIID || resumed.GuestConfig != record.GuestConfig || resumed.Account.GuestID != a.ProfileID || !strings.Contains(script, `"resume":"`+record.CLIID+`"`) || !strings.Contains(script, "ACCOUNT_SUBJECT="+claudeIdentityHash("three@example.test", "team")) || strings.Contains(script, a.subject()) {
 		t.Fatalf("unexpected resumed session: %s", script)
