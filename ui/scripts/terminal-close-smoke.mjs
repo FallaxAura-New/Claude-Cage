@@ -7,7 +7,7 @@ const { browser, page, errors } = await createWorkbench({
   viewport: { width: 390, height: 844 },
   beforeNavigate: async (page, state) => {
     await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
-    const projects = ["/projects/alpha", "/projects/beta"];
+    const projects = ["/projects/alpha", "/projects/beta", "/projects/gamma"];
     Object.assign(state.status, { ready: true, vm_running: true, projects });
     state.settings.workspace = projects[0];
     state.terminals = Array.from({ length: 4 }, (_, i) => ({
@@ -69,8 +69,28 @@ try {
   await menu.waitFor();
   await page.keyboard.press("Escape");
   assert.ok(await pane(3).evaluate(node => node.contains(document.activeElement)));
+  // The home page should still create terminals in the project chosen
+  // while the previous terminal was closing.
+  await page.keyboard.press("Meta+1");
+  await pane(2).waitFor();
+  release = Promise.withResolvers();
+  await close();
+  await button("展开侧栏").click();
+  await page.locator('[data-sidebar-project="/projects/gamma"] .project-disclosure').click();
+  release.resolve();
+  await pane(3).waitFor();
+  const sidebarOpen = await button("工作台").isVisible();
+  if (!sidebarOpen) await button("展开侧栏").click();
+  await button("工作台").click();
+  await page.locator('[data-terminal-location="start"]').click();
+  const [created] = await Promise.all([
+    page.waitForRequest(r => r.url().endsWith("/api/terminals") && r.method() === "POST"),
+    page.getByRole("menuitem", { name: "普通终端" }).click(),
+  ]);
+  assert.equal(created.postDataJSON().workspace, "/projects/gamma");
+  assert.ok(sidebarOpen, "a late close must keep the new project visible");
   assert.deepEqual(errors, []);
-  console.log("PASS terminal close preserves project appearance, ignores hidden tabs and releases shortcuts");
+  console.log("PASS terminal close preserves project selection and appearance, ignores hidden tabs and releases shortcuts");
 } finally {
   release.resolve();
   await browser.close();

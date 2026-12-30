@@ -41,6 +41,7 @@ import { api, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { RemoteView, TerminalView, Modal } from "./views";
+import { workbenchHasFocus } from "./remote-display.mjs";
 import { BrowserFavorites } from "./browser-favorites";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
@@ -749,11 +750,15 @@ function App() {
     }
     if (tab && tab.kind !== "terminal") {
       try {
+        const trigger = document.activeElement;
         await api("/browser/activate", { id });
         setBrowserError("");
         if (activeRef.current === id) {
           setBrowser(previous => ({ ...previous, active: id }));
-          if (focusContent) remote.current?.focus();
+          // A tab click hands focus to its page unless the user has since
+          // focused another workbench control.
+          if (focusContent && !notificationViewRef.current.desktopOpen &&
+              (document.activeElement === trigger || !workbenchHasFocus())) remote.current?.focus();
         }
       } catch (e) {
         setBrowserError(e.message);
@@ -1127,7 +1132,10 @@ function App() {
       // Remember the neighbour without navigating, taking focus or collapsing
       // the sidebar if the user opened another view while the host replied.
       const view = notificationViewRef.current;
-      if (view.showHome || view.desktopOpen || view.dialog || view.hasModal()) selectNext = setActive;
+      if (view.showHome || view.desktopOpen || view.dialog || view.hasModal() ||
+          view.selectedProject !== selectedProject || document.getElementById("project-action-menu")) {
+        selectNext = setActive;
+      }
     } else {
       if (
         tab.kind === "editor" &&
@@ -1515,6 +1523,7 @@ function App() {
     viewingAccountDesktop,
     pluginDesktopOpen,
     showHome,
+    selectedProject,
     hasModal,
     safetyOpen,
     dialog,

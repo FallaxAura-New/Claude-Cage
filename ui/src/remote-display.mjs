@@ -1,7 +1,9 @@
 // Both default and account displays must leave keyboard focus on workbench
-// controls while the user operates a tab, a divider or a dialog.
+// controls, including menus rendered outside the sidebar.
 export function workbenchHasFocus() {
-  return Boolean(document.activeElement?.closest(".chrome, .account-desktop-nav, .terminal-divider, [data-browser-dialog], [role=dialog]"));
+  return Boolean(document.activeElement?.closest(
+    ".chrome, .account-desktop-nav, .terminal-divider, .project-heading, [data-browser-dialog], [role=dialog], [role=menu], #terminal-create-menu",
+  ));
 }
 
 // SSH can accept the socket but never forward the RFB greeting. Disconnect
