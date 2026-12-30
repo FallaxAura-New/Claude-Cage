@@ -306,6 +306,12 @@ function App() {
     terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running),
     showHome = storageRecovery || !desktopOpen && (home || !status?.vm_running || !current);
+  // Home and desktop keep the last selection for the return trip.
+  const visibleTab = showHome || desktopOpen ? null : current;
+  // The sidebar owns the appearance dialog and can open it without rendering App.
+  const hasProjectDialog = () => Boolean(projectDialog || document.getElementById("project-appearance"));
+  const hasModal = () => Boolean(settingsOpen || managementPage || transfer || details ||
+    safetyOpen || hasProjectDialog() || terminalChoice || rename);
   const setupProgress = status?.job?.setup_progress && (busy || status.job.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -891,6 +897,12 @@ function App() {
     });
   };
   const openBrowser = () => accountDesktops.selectBrowser({ unassigned: true, id: "" });
+  useEffect(() => {
+    // A dismissed terminal can take its menu trigger with it. A menu opened
+    // elsewhere in the meantime still has its own connected trigger.
+    const anchor = terminalChoice?.anchor;
+    if (anchor && !anchor.isConnected) setTerminalChoice(null);
+  }, [tabs, terminalChoice]);
   const newTerminal = (path, origin) => {
     if (!path) { setProjectDialog({}); return; }
     setTerminalChoice((previous) =>
@@ -1093,6 +1105,7 @@ function App() {
     }
   };
   const closeTab = async (tab, anchor) => {
+    let selectNext = select;
     if (tab.kind === "terminal") {
       // DELETE also archives live conversations on older hosts. Stop and
       // dismiss the very same generation, keeping history available to resume.
@@ -1111,6 +1124,10 @@ function App() {
       if (!(await dismissEndedTerminals(targets))) return;
       const latest = layoutTabsRef.current.find(item => item.id === tab.id);
       if ((latest && latest.generation !== tab.generation) || activeRef.current !== active) return;
+      // Remember the neighbour without navigating, taking focus or collapsing
+      // the sidebar if the user opened another view while the host replied.
+      const view = notificationViewRef.current;
+      if (view.showHome || view.desktopOpen || view.dialog || view.hasModal()) selectNext = setActive;
     } else {
       if (
         tab.kind === "editor" &&
@@ -1134,12 +1151,12 @@ function App() {
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
-      await select(remaining);
+      await selectNext(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
       const group = tab.kind === "terminal" ? openTerminals : browserTabs;
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
-      if (next) await select(next.id);
+      if (next) await selectNext(next.id);
       else setActive("");
     }
   };
@@ -1498,6 +1515,7 @@ function App() {
     viewingAccountDesktop,
     pluginDesktopOpen,
     showHome,
+    hasModal,
     safetyOpen,
     dialog,
     job: status?.job,
@@ -1751,21 +1769,12 @@ function App() {
         inEnvironmentDialog: Boolean(document.querySelector("[data-environment-dialog]")),
         inBrowserDialog: Boolean(document.querySelector("[data-browser-dialog]")),
         hasDialog: Boolean(dialog),
-        hasModal: Boolean(
-          settingsOpen ||
-          managementPage ||
-          transfer ||
-          details ||
-          safetyOpen ||
-          projectDialog ||
-          terminalChoice ||
-          rename,
-        ),
+        hasModal: hasModal(),
         inDesktopPane,
         inTerminal,
-        hasProjectDialog: Boolean(projectDialog),
+        hasProjectDialog: hasProjectDialog(),
         hasRename: Boolean(rename),
-        hasCurrentTab: Boolean(current),
+        hasCurrentTab: Boolean(visibleTab),
         desktopOpen,
         switchTabCount: switchTabs.length,
       });
@@ -1804,7 +1813,7 @@ function App() {
       if (intent.type === "new-page") handle = newPage;
       else if (intent.type === "new-terminal") handle = newTerminalHere;
       else if (intent.type === "close-tab") {
-        handle = () => closeTab(current);
+        handle = () => closeTab(visibleTab);
       } else if (intent.type === "switch-index") {
         const tab = !switchingTerminals && intent.digit === 9 ? switchTabs.at(-1) : switchTabs[intent.digit - 1];
         if (tab) handle = () => select(tab.id);
@@ -1859,7 +1868,7 @@ function App() {
         return;
       }
       if (command === "settings") {
-        if (!projectDialog && !rename && !dialog) openSettings();
+        if (!hasProjectDialog() && !rename && !dialog) openSettings();
         return;
       }
       if (hostBrowserOpen && ["newTab", "closeTab"].includes(command) &&
@@ -1876,14 +1885,14 @@ function App() {
           !settingsOpen &&
           !managementPage &&
           !dialog &&
-          !projectDialog &&
+          !hasProjectDialog() &&
           !rename
         )
           setProjectDialog({ path: "" });
         return;
       }
       if (
-        (settingsOpen || managementPage || dialog || projectDialog || terminalChoice || rename) &&
+        (settingsOpen || managementPage || dialog || hasProjectDialog() || terminalChoice || rename) &&
         ["newTab", "newTerminal"].includes(command)
       )
         return;
@@ -1897,23 +1906,13 @@ function App() {
         }
         if (dialog) {
           void finishDialog(false);
-        } else if (
-          settingsOpen ||
-          managementPage ||
-          transfer ||
-          details ||
-          safetyOpen ||
-          projectDialog ||
-          terminalChoice ||
-          rename
-        )
+        } else if (hasModal()) {
           document.dispatchEvent(new Event("cage-close-modal"));
-        else if (desktopOpen) {
+        } else if (desktopOpen) {
           if (sendTabCommand("closeTab")) return;
           if (accountDesktops.canHide) accountDesktops.hidePane(activeDesktopID);
           else setDesktopOpen(false);
-        }
-        else if (current) await closeTab(current);
+        } else if (visibleTab) await closeTab(visibleTab);
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
