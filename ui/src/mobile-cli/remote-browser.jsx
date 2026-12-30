@@ -16,7 +16,7 @@ function Tool({icon: Icon, label, ...props}) {
   </button>;
 }
 
-function AddressBar({frame, goToAddress, onNotice}) {
+function AddressBar({frame, goToAddress, onNotice, sourceVersion}) {
   const [address, setAddress] = useState(null);
   const [focused, setFocused] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -26,22 +26,35 @@ function AddressBar({frame, goToAddress, onNotice}) {
   const submission = useRef(false);
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
-  const lastLoaded = useRef(0);
+  const sourceRequest = useRef(null);
   const current = frame?.url === "about:blank" ? "" : frame?.url || "";
 
   const loadSources = async () => {
     const now = Date.now();
-    if (now - lastLoaded.current < 5000) return;
-    lastLoaded.current = now;
+    if (sourceRequest.current && now - sourceRequest.current.started < 5000) return;
+    sourceRequest.current?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    sourceRequest.current = { controller, started: now };
     try {
-      const data = await browserRequest("/favorites");
-      if (Array.isArray(data?.items)) setFavorites(data.items);
+      const data = await browserRequest("/favorites", { signal });
+      if (!signal.aborted && Array.isArray(data?.items)) setFavorites(data.items);
     } catch { /* ignore */ }
+    if (signal.aborted) return;
     try {
-      const data = await browserRequest("/history", { body: { mode: "list", query: "", limit: 50 } });
-      if (Array.isArray(data?.items)) setHistory(data.items);
+      const data = await browserRequest("/history", { body: { mode: "list", query: "", limit: 50 }, signal });
+      if (!signal.aborted && Array.isArray(data?.items)) setHistory(data.items);
     } catch { /* ignore on older hosts */ }
   };
+
+  // A late response from before a deletion must not repopulate suggestions.
+  // Leave the address draft and focus alone when the underlying lists change.
+  useEffect(() => {
+    sourceRequest.current = null;
+    setFavorites([]);
+    setHistory([]);
+    return () => sourceRequest.current?.controller.abort();
+  }, [sourceVersion]);
 
   useEffect(() => {
     if (!focused) return;
@@ -243,6 +256,8 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
   const [addressNotice, setAddressNotice] = useState("");
   const [favorites, setFavorites] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [sourceVersion, setSourceVersion] = useState(0);
+  const sourcesChanged = () => setSourceVersion(version => version + 1);
   const overlayOpen = favorites || historyOpen;
   const surface = useRef(null);
   const stage = useRef(null);
@@ -383,14 +398,14 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
   };
   return <section className="remote-browser" aria-label={name} hidden={covered}>
     {!desktop && addressSlot && frame && (showAddress
-      ? createPortal(<AddressBar frame={frame} goToAddress={async url => {const opened = await controls.current.navigate(url); if (opened) { setFavorites(false); setHistoryOpen(false); } return opened;}} onNotice={setAddressNotice} />, addressSlot)
+      ? createPortal(<AddressBar frame={frame} sourceVersion={sourceVersion} goToAddress={async url => {const opened = await controls.current.navigate(url); if (opened) { setFavorites(false); setHistoryOpen(false); } return opened;}} onNotice={setAddressNotice} />, addressSlot)
       : hostname && hostname !== "claude.ai" && createPortal(<span className="remote-domain" title={hostname}><Globe2 size={14} />{hostname}</span>, addressSlot))}
     {frame && state.homeNotice && <p className="remote-home-note" role="status">{state.homeNotice}</p>}
     {frame && showAddress && addressNotice && <p className="remote-note" role="alert">{addressNotice}</p>}
     <div ref={stage} className={frame && !overlayOpen ? "remote-stage interactive" : "remote-stage"} onPointerDown={down} onPointerMove={move} onPointerUp={up}
       onPointerCancel={() => {gesture.current = null; controls.current?.cancelScroll();}} onWheel={wheel} onContextMenu={e => {if (!overlayOpen) e.preventDefault();}}>
-      {frame && favorites ? <PhoneFavorites frame={frame} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/> :
-       frame && historyOpen ? <PhoneHistory navigate={url => controls.current.navigate(url)} onClose={() => setHistoryOpen(false)} /> :
+      {frame && favorites ? <PhoneFavorites frame={frame} onChanged={sourcesChanged} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/> :
+       frame && historyOpen ? <PhoneHistory onChanged={sourcesChanged} navigate={url => controls.current.navigate(url)} onClose={() => setHistoryOpen(false)} /> :
        frame ? <div className={reading ? "display-surface reading" : "display-surface"} ref={surface}>
         <img className="remote-screen" alt={desktop ? mobileText("远程 Desktop 画面") : mobileText("远程浏览器画面")} src={frame.image} draggable={false} />
       </div> :

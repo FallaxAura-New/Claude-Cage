@@ -45,6 +45,20 @@ test("favorites, history and open tabs merge and outrank generic sites", () => {
   assert.ok(!items.some(item => item.url.includes("127.0.0.1:18080")));
 });
 
+test("malformed rows do not hide valid suggestions or become clickable", () => {
+  const bad = { url: "https://sample.example/bad", title: { text: "sample" } };
+  const good = { url: "https://sample.example/good", id: 7, visitCount: "2", title: null };
+  const items = buildAddressSuggestions({
+    query: "sample",
+    favorites: [bad],
+    tabs: [{ ...bad, kind: "web" }],
+    history: [bad, { ...good, id: {}, url: bad.url }, good],
+    allowSearch: false,
+  });
+  assert.deepEqual(items.map(item => item.url), [good.url]);
+  assert.equal(items[0].title, "sample.example");
+});
+
 test("publicOnly mode filters private addresses and omits search fallback when disabled", () => {
   const items = buildAddressSuggestions({
     query: "local",

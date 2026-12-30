@@ -1,12 +1,11 @@
 // Run after node mobile/build-ui.mjs. Serve the bundled client and a paired
 // host entirely inside Playwright, including delayed acknowledgements.
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { phoneURL, serveMobileBuild } from "./mobile-built-fixture.mjs";
 import { crc32, deflateSync } from "node:zlib";
 
 const playwright = await import(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const engine = process.env.CAGE_TEST_MOBILE_BROWSER || "chromium";
-const resources = new URL("../../mobile/.build/resources/mobile-ui/", import.meta.url);
 
 function png(width, height) {
   function chunk(name, data = Buffer.alloc(0)) {
@@ -58,11 +57,9 @@ try {
     });
     return {started, release};
   };
-  await page.route("**/*", async route => {
+  await serveMobileBuild(page);
+  await page.route("**/api/**", async route => {
     const req = route.request(), path = new URL(req.url()).pathname;
-    if (path === "/" || /^\/assets\/[\w.-]+$/.test(path)) {
-      return route.fulfill({path:fileURLToPath(new URL(path.slice(1) || "mobile.html", resources))});
-    }
     const body = req.postDataJSON();
     const reply = json => route.fulfill({json});
     if (path.endsWith("/projects")) return reply({ready:true, projects:[
@@ -103,7 +100,7 @@ try {
     return route.fulfill({status:404});
   });
 
-  await page.goto("https://phone.invalid/");
+  await page.goto(phoneURL);
   await page.getByRole("textbox", {name:"消息"}).waitFor();
   const button = name => page.getByRole("button", {name, exact:true});
   const drawer = page.getByRole("dialog", {name:"工作区侧栏"});
