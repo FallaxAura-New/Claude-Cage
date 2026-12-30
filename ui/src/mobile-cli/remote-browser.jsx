@@ -7,6 +7,7 @@ import { PhoneHistory } from "./phone-history";
 import { browserRequest } from "./transport.mjs";
 import { buildAddressSuggestions } from "../browser-omnibox.mjs";
 import { connectDisplay, desktopDragDelta, desktopReleaseDelta, framePoint } from "./browser-session.mjs";
+import { deviceCommand, remoteDisplayActive } from "./device-navigation.mjs";
 import { uploadDesktopPhotoBatch } from "./desktop-photo-upload.mjs";
 import "./remote-browser.css";
 
@@ -252,6 +253,26 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
   useEffect(() => {
     controls.current?.visibility(!covered && !document.hidden);
   }, [controls, covered]);
+  useEffect(() => {
+    const sync = () => {
+      deviceCommand("remoteDisplay", {
+        active: remoteDisplayActive({ visible, covered, overlayOpen, documentHidden: document.hidden }),
+      });
+    };
+    const clear = () => {
+      deviceCommand("remoteDisplay", { active: false });
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", sync);
+      clear();
+    };
+  }, [visible, covered, overlayOpen]);
   // The guest identifies each editable element within its document. The
   // separate frame token changes on resize and protects input coordinates.
   const login = desktop && frame?.window === "login";
@@ -385,7 +406,7 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
       {frame && favorites ? <PhoneFavorites frame={frame} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/> :
        frame && historyOpen ? <PhoneHistory navigate={url => controls.current.navigate(url)} onClose={() => setHistoryOpen(false)} /> :
        frame ? <div className={reading ? "display-surface reading" : "display-surface"} ref={surface}>
-        <img className="remote-screen" alt={desktop ? mobileText("远程 Desktop 画面") : mobileText("远程浏览器画面")} src={frame.image} draggable={false} />
+        <img className="remote-screen" alt={desktop ? mobileText("远程 Desktop 画面") : mobileText("远程浏览器画面")} src={frame.image} draggable={false} onDragStart={e => e.preventDefault()} />
       </div> :
         <div className="remote-empty" role={state.error ? "alert" : "status"}>
           {preview ? <><Globe2 aria-hidden="true" /><p>{mobileText("连接真实电脑后，即可使用{0}。", name)}</p></> :

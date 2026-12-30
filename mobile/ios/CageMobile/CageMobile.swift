@@ -34,6 +34,10 @@ final class DeviceWebBridge: NSObject, WKScriptMessageHandler {
             if let name = body["name"] as? String {model.nameDevice(id, name)}
             return
         }
+        if action == "remoteDisplay" {
+            if let active = body["active"] as? Bool {model.setRemoteDisplayActive(id, active)}
+            return
+        }
         guard model.showingWorkspace, model.selectedDeviceID == id else {return}
         if action == "home" {model.leaveWorkspace()}
         else if action == "settings" {model.showingSettings = true}
@@ -52,12 +56,14 @@ final class ConnectionModel: ObservableObject {
     @Published var status = ""
     @Published var connecting = false
     @Published var session: CMConnection?
-    @Published var devices: [ConnectedDevice] = []
-    @Published var selectedDeviceID: String?
-    @Published var showingWorkspace = false
-    @Published var showingSettings = false
+    @Published var devices: [ConnectedDevice] = [] { didSet { syncShakeToEdit() } }
+    @Published var selectedDeviceID: String? { didSet { syncShakeToEdit() } }
+    @Published var showingWorkspace = false { didSet { syncShakeToEdit() } }
+    @Published var showingSettings = false { didSet { syncShakeToEdit() } }
     var selectedDevice: ConnectedDevice? {devices.first {$0.id == selectedDeviceID}}
 
+    private var remoteDisplayDevices: Set<String> = []
+    private var savedShakeToEdit: Bool?
     private var invitation: Invitation?
     private var imported: HostAccess?
     private var trusted: Host?
@@ -216,6 +222,35 @@ final class ConnectionModel: ObservableObject {
             }
         }
     }
+    deinit {
+        if let saved = savedShakeToEdit {
+            DispatchQueue.main.async {
+                UIApplication.shared.applicationSupportsShakeToEdit = saved
+            }
+        }
+    }
+    func setRemoteDisplayActive(_ id: String, _ active: Bool) {
+        if active {
+            remoteDisplayDevices.insert(id)
+        } else {
+            remoteDisplayDevices.remove(id)
+        }
+        syncShakeToEdit()
+    }
+    func syncShakeToEdit() {
+        remoteDisplayDevices.formIntersection(Set(devices.map(\.id)))
+        let suppress = showingWorkspace && !showingSettings && !didBackground &&
+            selectedDeviceID.map { remoteDisplayDevices.contains($0) } == true
+        if suppress {
+            if savedShakeToEdit == nil {
+                savedShakeToEdit = UIApplication.shared.applicationSupportsShakeToEdit
+            }
+            UIApplication.shared.applicationSupportsShakeToEdit = false
+        } else if let saved = savedShakeToEdit {
+            UIApplication.shared.applicationSupportsShakeToEdit = saved
+            savedShakeToEdit = nil
+        }
+    }
     func leaveWorkspace() {
         workspaceRevision += 1
         showingSettings = false
@@ -259,6 +294,8 @@ final class ConnectionModel: ObservableObject {
             if self.selectedDeviceID == id {self.leaveWorkspace()}
             self.disconnectDevice(id)
             self.status = "工作区已失效，请重新连接。"
+        }, onReset: { [weak self] in
+            self?.setRemoteDisplayActive(id, false)
         })
         if didBackground {delegate.suspend()}
         config.userContentController.add(DeviceWebBridge(model: self, id: id, origin: connection.launchURL), name: "cageDevices")
@@ -325,7 +362,7 @@ final class ConnectionModel: ObservableObject {
         }
         connect()
     }
-    private var didBackground = false
+    private var didBackground = false { didSet { syncShakeToEdit() } }
     private var lifecycleGeneration = 0
     private var workspaceRevision = 0
     private func connectSavedHost(_ host: Host) {
@@ -450,16 +487,18 @@ private final class WorkspaceNavigation: NSObject, WKNavigationDelegate {
     let origin: URL
     private let renew: () -> URL?
     private let unavailable: () -> Void
+    private let onReset: (() -> Void)?
     private var suspended = false
     private enum Destination { case workspace, archived }
     private var pending: Destination?
     private var recovery: WKNavigation?
     private var generation = 0
 
-    init(_ origin: URL, renew: @escaping () -> URL?, unavailable: @escaping () -> Void) {
+    init(_ origin: URL, renew: @escaping () -> URL?, unavailable: @escaping () -> Void, onReset: (() -> Void)? = nil) {
         self.origin = origin
         self.renew = renew
         self.unavailable = unavailable
+        self.onReset = onReset
     }
     static func entry(_ launch: URL, archived: Bool) -> URL {
         archived ? launch.appending(queryItems: [URLQueryItem(name: "page", value: "archived")]) : launch
@@ -501,6 +540,7 @@ private final class WorkspaceNavigation: NSObject, WKNavigationDelegate {
         }
     }
     private func restore(_ webView: WKWebView, destination: Destination? = nil) {
+        onReset?()
         generation += 1
         let target = destination ?? (webView.url?.query == "page=archived" ? .archived : .workspace)
         pending = target
