@@ -46,6 +46,11 @@ async function check(language, tool) {
     return route.fulfill({ json: { id: frame?.id } });
   });
 
+  await page.addInitScript(() => {
+    window.webkit = { messageHandlers: { cageDevices: { postMessage(message) {
+      if (message.action === "remoteDisplay") window.remoteActive = message.active;
+    } } } };
+  });
   await page.goto(phoneURL);
   const drawer = page.getByRole("dialog", { name: t("工作区侧栏") });
   await drawer.getByRole("button", { name: t(tool), exact: true }).tap();
@@ -76,6 +81,13 @@ async function check(language, tool) {
     assert.ok(data.length && data.every(item => item.fits && item.center && item.size),
       language + " " + tool + " " + width + " " + JSON.stringify(data));
   }
+  await page.waitForFunction(() => window.remoteActive === true);
+  await page.getByRole("button", { name: t("展开侧栏"), exact: true }).tap();
+  await drawer.waitFor();
+  await page.waitForFunction(() => window.remoteActive === false);
+  await drawer.getByRole("button", { name: t(tool), exact: true }).tap();
+  await drawer.waitFor({state: "hidden"});
+  await page.waitForFunction(() => window.remoteActive === true);
   assert.ok(actions.every(action => action === "resize"));
   assert.deepEqual(errors, []);
   console.log(language, tool, "toolbar and keyboard passed");

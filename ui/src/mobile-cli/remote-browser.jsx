@@ -243,7 +243,7 @@ function readDesktopQuality() {
   }
 }
 
-export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, start, initialURL, controls, addressSlot}) {
+export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, id, tool, start, initialURL, controls, addressSlot}) {
   const desktop = tool === "desktop";
   const name = desktop ? "Claude Desktop" : tool === "claude" ? "Claude.ai" : mobileText("远程浏览器");
   const [reading, setReading] = useState(false);
@@ -272,10 +272,11 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
   useEffect(() => {
     controls.current?.visibility(!covered && !document.hidden);
   }, [controls, covered]);
+  const showingFrame = Boolean(frame) && !drawerOpen;
   useEffect(() => {
     const sync = () => {
       deviceCommand("remoteDisplay", {
-        active: remoteDisplayActive({ visible, covered, overlayOpen, documentHidden: document.hidden }),
+        active: remoteDisplayActive({ visible: showingFrame, covered, overlayOpen, documentHidden: document.hidden }),
       });
     };
     const clear = () => {
@@ -291,7 +292,7 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
       window.removeEventListener("pageshow", sync);
       clear();
     };
-  }, [visible, covered, overlayOpen]);
+  }, [showingFrame, covered, overlayOpen]);
   // The guest identifies each editable element within its document. The
   // separate frame token changes on resize and protects input coordinates.
   const login = desktop && frame?.window === "login";

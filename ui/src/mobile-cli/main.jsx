@@ -397,7 +397,7 @@ function App() {
       {wideWorkspace && sidebarOpen && <WorkspaceSidebar {...sidebarProps}>{sidebarChildren}</WorkspaceSidebar>}
       <div className="workspace-pane">
         {!gate && catalog && display.displayID && <RemoteDisplay controls={browserControls} key={display.displayID} id={display.displayID} tool={display.tool} addressSlot={addressSlot}
-          start={openBrowserRequest.current?.id === display.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible} covered={archived}
+          start={openBrowserRequest.current?.id === display.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible} covered={archived} drawerOpen={!wideWorkspace && drawer}
           onBack={leaveDisplay} onReopen={() => selectTool(display.tool, false, openBrowserRequest.current?.url)} />}
         {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : !catalog
           ? <section className="page-scroll">{error ? <Notice onRetry={refreshAll}>{error}</Notice> : <Empty icon={LoaderCircle} title={mobileText("正在读取项目…")} />}</section>
