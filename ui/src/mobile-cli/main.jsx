@@ -79,7 +79,7 @@ function App() {
   const [catalog, setCatalog] = useState(null);
   const [error, setError] = useState("");
   const [gate, setGate] = useState("");
-  const [notificationNotice, setNotificationNotice] = useState("");
+  const [notificationNotice, setNotificationNotice] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [visible, setVisible] = useState(!document.hidden);
   const [creating, setCreating] = useState(false);
@@ -98,6 +98,14 @@ function App() {
   const pendingNotification = useRef(null);
   const accessGeneration = useRef(0);
   const refreshAll = useCallback(() => setRefresh((n) => n + 1), []);
+  const clearNotification = useCallback(() => {
+    pendingNotification.current = null;
+    setNotificationNotice(null);
+  }, []);
+  const leavePage = useCallback(() => {
+    pageGeneration.current++;
+    clearNotification();
+  }, [clearNotification]);
   useEffect(() => {
     const update = event => setDevices(event.detail);
     window.addEventListener("cage-devices", update);
@@ -109,9 +117,7 @@ function App() {
     if (catalog?.host && devices.current) deviceCommand("name", { id: devices.current, name: catalog.host });
   }, [catalog?.host, devices.current]);
   const restricted = useCallback((error) => {
-    pendingNotification.current = null;
-    setNotificationNotice("");
-    pageGeneration.current++;
+    leavePage();
     accessGeneration.current++;
     drafts.current.clear();
     setSessionAction(null);
@@ -124,7 +130,7 @@ function App() {
     }
     setCurrent(next);
     setGate(error.message); setCatalog(null); setError("");
-  }, []);
+  }, [leavePage]);
   useEffect(() => {
     if (!phoneWorkspace || typeof matchMedia !== "function") return;
     const query = matchMedia(tabletMedia);
@@ -141,31 +147,35 @@ function App() {
     const goBack = () => {
       const next = route();
       if (openBrowserRequest.current?.id !== next.displayID) openBrowserRequest.current = null;
-      pageGeneration.current++;
+      leavePage();
       setCurrent(next); setDrawer(phoneWorkspace && !matchesTabletWorkspace() && !history.state?.cageCLI); setError("");
     };
-    const visibility = () => setVisible(!document.hidden);
+    const visibility = () => {
+      if (document.hidden) clearNotification();
+      setVisible(!document.hidden);
+    };
     const viewport = window.visualViewport;
     const resize = () => {
       if (viewport?.scale === 1) document.documentElement.style.setProperty("--mobile-height", viewport.height + "px");
     };
     resize();
     window.addEventListener("popstate", goBack);
+    window.addEventListener("pagehide", clearNotification);
     window.addEventListener("online", refreshAll);
     document.addEventListener("visibilitychange", visibility);
     viewport?.addEventListener("resize", resize);
     return () => {
       window.removeEventListener("popstate", goBack);
+      window.removeEventListener("pagehide", clearNotification);
       window.removeEventListener("online", refreshAll);
       document.removeEventListener("visibilitychange", visibility);
       viewport?.removeEventListener("resize", resize);
     };
-  }, [refreshAll]);
+  }, [refreshAll, clearNotification, leavePage]);
   const sidebarVisible = wideWorkspace ? sidebarOpen : drawer;
   const open = (project, session = "", push = false) => {
     const next = {tool: "code", displayID: "", project, session};
-    pageGeneration.current++;
-    setNotificationNotice("");
+    leavePage();
     saveRoute(next, push); setCurrent(next); setError("");
   };
   useEffect(() => {
@@ -191,19 +201,21 @@ function App() {
             open(target.project, target.session, target.session !== current.session || current.tool !== "code");
             setDrawer(false);
           } else {
-            setNotificationNotice(mobileText("提醒中的会话已不可用，请重新选择。"));
+            setNotificationNotice({message: mobileText("提醒中的会话已不可用，请重新选择。")});
             if (matchesTabletWorkspace()) setSidebarOpen(true);
             else setDrawer(true);
           }
         }
       } catch (error) {
         if (controller.signal.aborted || expectedAccess !== accessGeneration.current || expectedCatalog !== catalogGeneration.current) return;
-        if (pendingNotification.current?.page === pageGeneration.current && !accessDenied(error)) {
+        const pending = pendingNotification.current;
+        pendingNotification.current = null;
+        if (accessDenied(error)) { restricted(error); return; }
+        if (pending?.page === pageGeneration.current) {
+          if (retryableSessionError(error)) setNotificationNotice({message: error.message, pending});
           if (matchesTabletWorkspace()) setSidebarOpen(true);
           else setDrawer(true);
         }
-        pendingNotification.current = null;
-        if (accessDenied(error)) { restricted(error); return; }
         setError(error.message);
         setCatalog(previous => previous && ({...previous, sessions:previous.sessions.map(session => ({...session, active:false}))}));
       }
@@ -227,6 +239,7 @@ function App() {
   const sessions = catalog?.sessions.filter((s) => (project?.folders || [project?.path]).includes(s.workspace))
     .sort(sortSessions) || [];
   const missingSession = useCallback(() => {
+    clearNotification();
     const selected = route();
     drafts.current.delete(selected.session);
     const next = {...selected, session:""};
@@ -234,7 +247,7 @@ function App() {
     if (matchesTabletWorkspace()) setSidebarOpen(true);
     else setDrawer(phoneWorkspace);
     refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, clearNotification]);
   const mutateSession = async (kind, target, body) => {
     if (mutationBusy.current) return;
     mutationBusy.current = true; setActionBusy(true); setSessionActionError("");
@@ -289,7 +302,7 @@ function App() {
       const id = crypto.randomUUID();
       openBrowserRequest.current = {id, url};
       const next = {project:current.project, session, tool, displayID:id};
-      pageGeneration.current++;
+      leavePage();
       saveRoute(next, push); setCurrent(next);
     }
     setDrawer(false);
@@ -305,6 +318,7 @@ function App() {
   const display = current.retainedDisplay || current;
   const exitWorkspace = () => {
     if (display.displayID) leaveDisplay();
+    else clearNotification();
     return deviceCommand("home");
   };
   const codeNavigation = <CodeNavigation catalog={catalog} project={project} sessions={sessions} current={session}
@@ -314,7 +328,7 @@ function App() {
   const activeTool = workspaceTools.find(entry => entry.id === current.tool);
   const settingsPage = tool => {
     const next = {tool, displayID:"", project:current.project, session:""};
-    pageGeneration.current++;
+    leavePage();
     saveRoute(next, true);
     // Pause the current page behind archives. A reload has no live viewer to keep.
     const keep = tool === "archived" && current.displayID && devices.settings;
@@ -327,6 +341,7 @@ function App() {
       settingsPage("settings");
       return;
     }
+    clearNotification();
     setDrawer(false);
     if (archived) {
       // A direct archive launch has no previous workspace history entry.
@@ -347,19 +362,29 @@ function App() {
     window.addEventListener("cage-open-archives", openArchives);
     return () => window.removeEventListener("cage-open-archives", openArchives);
   }, [current, devices.settings, archived]);
+  const checkNotification = useCallback(id => {
+    setNotificationNotice(null);
+    catalogGeneration.current++;
+    pendingNotification.current = {id, page: pageGeneration.current};
+    refreshAll();
+  }, [refreshAll]);
   useEffect(() => {
     if (!nativePhone) return;
     const tapped = ({detail}) => {
       delete window.__cagePendingSession;
-      setNotificationNotice("");
-      catalogGeneration.current++;
-      pendingNotification.current = {id: detail, page: pageGeneration.current};
-      refreshAll();
+      checkNotification(detail);
     };
     window.addEventListener("cage-open-session", tapped);
     if (window.__cagePendingSession) tapped({detail: window.__cagePendingSession});
     return () => window.removeEventListener("cage-open-session", tapped);
-  }, [refreshAll]);
+  }, [checkNotification]);
+  // A background catalog refresh must not switch conversations after a failed tap.
+  const failedTap = notificationNotice?.pending;
+  const retryLabel = failedTap && mobileText("打开提醒中的会话");
+  const retryCatalog = () => {
+    if (!failedTap) refreshAll();
+    else if (!pendingNotification.current && failedTap.page === pageGeneration.current) checkNotification(failedTap.id);
+  };
   const sidebarProps = {
     active: current.tool,
     name: catalog?.host || devices.devices.find(d => d.id === devices.current)?.name,
@@ -369,8 +394,8 @@ function App() {
     onExit: exitWorkspace,
   };
   const sidebarChildren = <>
-    {notificationNotice && <Notice>{notificationNotice}</Notice>}
-    {error && <Notice onRetry={refreshAll}>{error}</Notice>}
+    {notificationNotice && <Notice onRetry={failedTap && retryCatalog} label={retryLabel}>{notificationNotice.message}</Notice>}
+    {error && error !== notificationNotice?.message && <Notice onRetry={refreshAll}>{error}</Notice>}
     {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : <ProjectTree catalog={catalog} projectPath={project?.path || current.project}
       sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={start} onAction={chooseSessionAction} formatTime={displayTime}
       onSession={(path,id) => {open(path,id,true); setDrawer(false);}} expanded={expanded}
@@ -400,7 +425,7 @@ function App() {
           start={openBrowserRequest.current?.id === display.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible} covered={archived} drawerOpen={!wideWorkspace && drawer}
           onBack={leaveDisplay} onReopen={() => selectTool(display.tool, false, openBrowserRequest.current?.url)} />}
         {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : !catalog
-          ? <section className="page-scroll">{error ? <Notice onRetry={refreshAll}>{error}</Notice> : <Empty icon={LoaderCircle} title={mobileText("正在读取项目…")} />}</section>
+          ? <section className="page-scroll">{error ? <Notice onRetry={retryCatalog} label={retryLabel}>{error}</Notice> : <Empty icon={LoaderCircle} title={mobileText("正在读取项目…")} />}</section>
           : current.tool === "settings" || archived
             ? <section className="page-scroll mobile-session-settings" aria-label={mobileText("会话设置")}>
               <button className="action" onClick={leaveSettings}><ArrowLeft size={17} />{archived ? mobileText("返回设置") : mobileText("返回会话")}</button>
@@ -414,6 +439,7 @@ function App() {
               preview={current.preview} onPreview={image => {
                 // A Back action should close the viewer without re-opening the
                 // conversation. Keep the image reference out of stored history.
+                clearNotification();
                 saveRoute(current, true);
                 setCurrent({...current, preview:image});
               }}
