@@ -41,6 +41,7 @@ import { api, native, nativeAvailable } from "./api";
 import { clientKeyboard, clientStorageKey, getClientContext, isRemoteClient, runtimeURL, runtimeSocketURL } from "./client-context.mjs";
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { RemoteView, TerminalView, Modal } from "./views";
+import { workbenchHasFocus } from "./remote-display.mjs";
 import { BrowserFavorites } from "./browser-favorites";
 import { SettingsPanel } from "./settings";
 import { SetupProgress } from "./setup-progress";
@@ -309,6 +310,10 @@ function App() {
     terminal = !desktopOpen && current?.kind === "terminal",
     busy = Boolean(status?.job?.running),
     showHome = storageRecovery || !desktopOpen && (home || !status?.vm_running || !current);
+  // The sidebar mounts its own project appearance dialog without re-rendering App.
+  const projectDialogOpen = () => Boolean(projectDialog || projectAppearanceOpen());
+  const hasModal = () => Boolean(settingsOpen || managementPage || transfer || details ||
+    safetyOpen || projectDialogOpen() || terminalChoice || rename);
   const setupProgress = status?.job?.setup_progress && (busy || status.job.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
@@ -776,11 +781,13 @@ function App() {
     }
     if (tab && tab.kind !== "terminal") {
       try {
+        const trigger = document.activeElement;
         await api("/browser/activate", { id });
         setBrowserError("");
         if (activeRef.current === id) {
           setBrowser(previous => ({ ...previous, active: id }));
-          if (focusContent) remote.current?.focus();
+          // A tab click hands focus to its page unless the user moved to another control.
+          if (focusContent && (document.activeElement === trigger || !workbenchHasFocus())) remote.current?.focus();
         }
       } catch (e) {
         setBrowserError(e.message);
@@ -924,6 +931,12 @@ function App() {
     });
   };
   const openBrowser = () => accountDesktops.selectBrowser({ unassigned: true, id: "" });
+  React.useLayoutEffect(() => {
+    // Removing a pane unmounts its menu before it can release the shortcuts.
+    // Leave menus opened from a different, still connected trigger alone.
+    const anchor = terminalChoice?.anchor;
+    if (anchor && !anchor.isConnected) setTerminalChoice(null);
+  }, [tabs, terminalChoice]);
   const newTerminal = (path, origin) => {
     if (!path) { setProjectDialog({}); return; }
     setTerminalChoice((previous) =>
@@ -1168,8 +1181,8 @@ function App() {
     // A terminal can be dismissed from the sidebar or after leaving its pane.
     // Remember the next tab without navigating away from the current page.
     const view = notificationViewRef.current;
-    const keepPage = tab.kind === "terminal" && (view.showHome || view.managementPage || view.desktopOpen ||
-      view.settingsOpen || view.dialog || projectAppearanceOpen());
+    const keepPage = tab.kind === "terminal" && (view.showHome || view.desktopOpen || view.dialog ||
+      view.hasModal() || view.selectedProject !== selectedProject || document.getElementById("project-action-menu"));
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
@@ -1538,6 +1551,8 @@ function App() {
     viewingAccountDesktop,
     pluginDesktopOpen,
     showHome,
+    selectedProject,
+    hasModal,
     safetyOpen,
     dialog,
     job: status?.job,
@@ -1763,8 +1778,6 @@ function App() {
   useEffect(() => {
     // Home retains the previous tab for navigation, but Close Tab must not dismiss it.
     const hasCurrentTab = Boolean(current && !showHome);
-    // The sidebar mounts its own project appearance dialog without re-rendering App.
-    const projectDialogOpen = () => Boolean(projectDialog || projectAppearanceOpen());
     const key = (event) => {
       // Workbench shortcuts can stop the event before remote input sees it.
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -1782,16 +1795,7 @@ function App() {
         inEnvironmentDialog: Boolean(document.querySelector("[data-environment-dialog]")),
         inBrowserDialog: Boolean(document.querySelector("[data-browser-dialog]")),
         hasDialog: Boolean(dialog),
-        hasModal: Boolean(
-          settingsOpen ||
-          managementPage ||
-          transfer ||
-          details ||
-          safetyOpen ||
-          hasProjectDialog ||
-          terminalChoice ||
-          rename,
-        ),
+        hasModal: hasModal(),
         inDesktopPane,
         inTerminal,
         hasProjectDialog,
@@ -1929,18 +1933,9 @@ function App() {
         }
         if (dialog) {
           void finishDialog(false);
-        } else if (
-          settingsOpen ||
-          managementPage ||
-          transfer ||
-          details ||
-          safetyOpen ||
-          hasProjectDialog ||
-          terminalChoice ||
-          rename
-        )
+        } else if (hasModal()) {
           document.dispatchEvent(new Event("cage-close-modal"));
-        else if (desktopOpen) {
+        } else if (desktopOpen) {
           if (sendTabCommand("closeTab")) return;
           if (accountDesktops.canHide) accountDesktops.hidePane(activeDesktopID);
           else setDesktopOpen(false);

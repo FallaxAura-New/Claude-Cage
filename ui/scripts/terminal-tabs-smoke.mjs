@@ -226,11 +226,15 @@ for (const [platform, navigatorPlatform, key] of [
     await page.setViewportSize({ width: 390, height: 760 });
     const expand = page.getByRole("button", {name: "展开侧栏", exact: true});
     if (await expand.isHidden()) await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
-    let resumeClose;
-    dismissDelay = new Promise(resolve => { resumeClose = resolve; });
-    const closing = page.waitForRequest("**/api/terminals/dismiss-ended");
-    await pane("tab0").getByRole("button", { name: "关闭当前标签" }).click();
-    await closing;
+    const holdClose = async id => {
+      const delay = Promise.withResolvers();
+      dismissDelay = delay.promise;
+      const closing = page.waitForRequest("**/api/terminals/dismiss-ended");
+      await pane(id).getByRole("button", { name: "关闭当前标签" }).click();
+      await closing;
+      return delay.resolve;
+    };
+    const resumeClose = await holdClose("tab0");
     await expand.click();
     await page.getByRole("button", {name: "alpha 的操作", exact: true}).click();
     await page.getByRole("menuitem", {name: "外观", exact: true}).click();
@@ -242,6 +246,48 @@ for (const [platform, navigatorPlatform, key] of [
     assert.ok(await blue.isVisible(), "the pending close discarded the open appearance dialog");
     assert.ok(await blue.isChecked());
     assert.ok(await blue.evaluate(input => document.activeElement === input));
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({state: "hidden"});
+
+    // The menu's trigger disappears with the pane. Shortcuts must be released.
+    state.status.projects = [...projects, "/projects/gamma"];
+    state.terminals = [4, 6, 7].map(i => ({ ...entries[i], closed: true }));
+    await page.reload();
+    if (await expand.isVisible()) await expand.click();
+    await rowByIndex(4).click();
+    const releaseMenu = await holdClose("tab4");
+    const menu = page.getByRole("menu", {name: "新建终端"});
+    await page.keyboard.press(key + "+Shift+Enter");
+    await menu.waitFor();
+    releaseMenu();
+    await pane("tab6").waitFor();
+    await menu.waitFor({state: "hidden"});
+    await page.keyboard.press("Escape");
+    await page.keyboard.press(key + "+2");
+    await pane("tab7").waitFor();
+    await page.keyboard.press(key + "+Shift+Enter");
+    await menu.waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await pane("tab7").evaluate(node => node.contains(document.activeElement)));
+
+    // A late reply must not replace the project chosen for the next terminal.
+    await page.keyboard.press(key + "+1");
+    await pane("tab6").waitFor();
+    const releaseProject = await holdClose("tab6");
+    await expand.click();
+    await sidebar.locator('[data-sidebar-project="/projects/gamma"] .project-disclosure').click();
+    releaseProject();
+    await pane("tab7").waitFor();
+    const sidebarOpen = await home.isVisible();
+    if (!sidebarOpen) await expand.click();
+    await home.click();
+    await page.locator('[data-terminal-location="start"]').click();
+    const [created] = await Promise.all([
+      page.waitForRequest(r => r.url().endsWith("/api/terminals") && r.method() === "POST"),
+      page.getByRole("menuitem", {name: "普通终端"}).click(),
+    ]);
+    assert.equal(created.postDataJSON().workspace, "/projects/gamma");
+    assert.ok(sidebarOpen, "a late close hid the selected project");
     assert.deepEqual(errors,[]);
     console.log("PASS",platform,"cross-project drag, cancel, shortcuts, close, resume, replacement, narrow edge scroll");
   } finally { await browser.close(); }
