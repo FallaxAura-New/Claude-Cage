@@ -45,6 +45,87 @@ class ChannelTests(unittest.TestCase):
         path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
         return path
 
+    def test_bad_complete_row_does_not_attach_reply_to_previous_prompt(self):
+        path = self.history(self.session, self.project, [
+            {"type":"user","message":{"content":"first"}},
+            {"type":"assistant","message":{"content":"reply one"}},
+            {"type":"user","message":{"content":"second"}},
+            {"type":"assistant","message":{"content":"reply two"}},
+            {"type":"user","message":{"content":"third"}},
+            {"type":"assistant","message":{"content":"reply three"}},
+        ])
+        lines = path.read_bytes().splitlines(keepends=True)
+        lines[2] = b'{broken user row\n'
+        path.write_bytes(b''.join(lines))
+        result = channel.view(self.home / '.claude', self.session)
+        self.assertEqual([(t['prompt'], t['text']) for t in result['turns']], [('first','reply one'),('third','reply three')])
+        self.assertTrue(result['history_truncated'])
+        sidechain = b'{"type":"user","isSidechain":true,"uuid":"side"}\n'
+        path.write_bytes(lines[0] + b'\n' + sidechain + lines[1] + b'{"type":"user"')
+        result = channel.view(self.home / '.claude', self.session)
+        self.assertEqual([(t['prompt'], t['text']) for t in result['turns']], [('first','reply one')])
+        self.assertFalse(result['history_truncated'])
+
+    def test_closed_terminal_interrupts_all_unreceived_messages(self):
+        config = self.home / '.claude'
+        connection = str(uuid.uuid4())
+        sent = [{'id':str(uuid.uuid4()),'text':'one'}, {'id':str(uuid.uuid4()),'text':'two'}]
+        with channel.state_file(connection) as state:
+            state.update(cli_id=self.session, config=str(config), workspace=self.project, closed=True, sent=sent)
+        self.assertEqual([t['status'] for t in channel.view(config,self.session)['turns']], ['interrupted','interrupted'])
+        with channel.state_file(connection) as state:
+            state.update(closed=False,pid=os.getpid(),channel_pid=os.getpid())
+        self.assertEqual([t['status'] for t in channel.view(config,self.session)['turns']], ['queued','queued'])
+
+    def test_truncation_stays_set_across_later_reply_and_display_deltas(self):
+        config = self.home / '.claude'
+        self.history(self.session,self.project,[
+            {'type':'user','message':{'content':'ask'}},
+            {'type':'assistant','message':{'content':'A🙂'}},
+            {'type':'assistant','message':{'content':'B'}},
+        ])
+        with patch.object(channel,'REPLY_LIMIT',4):
+            turn = channel.view(config,self.session)['turns'][0]
+            self.assertEqual(turn['text'],'A')
+            self.assertTrue(turn['truncated'])
+            with channel.state_file(self.session) as state:
+                state.update(cli_id=self.session,config=str(config),workspace=self.project,pid=os.getpid(),busy=True)
+            for index, delta in enumerate(('A🙂','B')):
+                payload={'hook_event_name':'MessageDisplay','session_id':self.session,'message_id':'reply','index':index,'delta':delta}
+                with patch.object(channel.sys,'stdin',io.StringIO(json.dumps(payload))): channel.hook(self.session)
+            display=channel.read_json(self.root/self.session/'state.json')['display']
+            self.assertEqual(display['text'],'A')
+            self.assertTrue(display['truncated'])
+            self.assertEqual(display['index'],1)
+        self.history(self.session,self.project,[{'type':'user','message':{'content':'ask'}},{'type':'assistant','message':{'content':'abcdefghij'}}])
+        with channel.state_file(self.session) as state:
+            state['display']={'id':'new','text':'Y'*100,'index':0}
+        with patch.object(channel,'REPLY_LIMIT',20):
+            turn=channel.view(config,self.session)['turns'][0]
+            self.assertEqual(len(turn['text'].encode()),20)
+            self.assertTrue(turn['truncated'])
+
+    def test_watch_uses_completion_time_and_session_not_latest_activity(self):
+        old, wrong, fresh = [str(uuid.uuid4()) for _ in range(3)]
+        now=time.time()
+        for conn, when, completed_id in ((old, now-600,self.session),(wrong,now,str(uuid.uuid4())),(fresh,now,self.session)):
+            channel.save(self.root/conn/'state.json', {'cli_id':self.session,'turn_done':1,'updated_at':now,'turn_done_at':when,'turn_done_cli_id':completed_id})
+        watcher=self.watcher({'connections':[old,wrong,fresh],'heartbeat':30,'inotify':False})
+        self.assertEqual(self.read_event(watcher,timeout=15)['id'],f'{fresh}:turn:1')
+        self.assertFalse(select.select([watcher.stdout],[],[],0.3)[0])
+
+    def test_completion_timestamp_is_not_advanced_by_later_prompt(self):
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, busy=True)
+        now=time.time()
+        for event, stamp in (('Stop',now),('UserPromptSubmit',now+200)):
+            payload={'hook_event_name':event,'session_id':self.session,'cwd':self.project}
+            with patch.object(channel.time,'time',return_value=stamp),patch.object(channel.sys,'stdin',io.StringIO(json.dumps(payload))): channel.hook(self.session)
+        state=channel.read_json(self.root/self.session/'state.json')
+        self.assertEqual(state['turn_done_at'],now)
+        self.assertEqual(state['turn_done_cli_id'],self.session)
+        self.assertEqual(state['updated_at'],now+200)
+
     def test_codex_receipt_belongs_to_one_terminal(self):
         factory = channel.client_runtime()["CodexMailbox"]
         mailbox, other = factory(), factory()
@@ -1533,7 +1614,8 @@ class ChannelTests(unittest.TestCase):
         with channel.state_file(connection) as state:
             state.update(cli_id=self.session, config=str(config), workspace=self.project,
                          channel_pid=os.getpid(), pid=os.getpid(), account_resume=True,
-                         resume_task=True, resume_transcript=str(frozen))
+                         resume_task=True, resume_transcript=str(frozen),
+                         sent=[{"id": self.session, "text": "old pending prompt"}], requests={self.session:"old digest"})
         def fire(event, session_id, **extra):
             payload = {"hook_event_name": event, "session_id": session_id, "cwd": self.project, **extra}
             with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
@@ -1549,6 +1631,7 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(view["connection"], connection)
         self.assertTrue(view["running"])
         self.assertEqual(view["turns"], [])
+        self.assertEqual(channel.read_json(self.root/connection/"state.json")["requests"], {self.session:"old digest"})
         self.assertEqual(view["account_failure"], "")
         self.assertFalse(view["resume_pending"])
         self.assertTrue(view["can_send"])

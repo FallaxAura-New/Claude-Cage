@@ -516,8 +516,17 @@ def transcript(path, *, origin="t"):
             if line is None:
                 turn, shortened = None, True
                 continue
-            row = history_row(line)
-            if not row:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if not isinstance(row, dict):
+                if line.endswith("\n"):
+                    turn, shortened = None, True
+                continue
+            if row.get("isSidechain"):
                 continue
             workspace = row.get("cwd") or workspace
             if row.get("type") == "custom-title":
@@ -560,7 +569,7 @@ def transcript(path, *, origin="t"):
             elif row.get("type") == "assistant" and turn is not None:
                 if images:
                     turn.setdefault("images", []).extend(images)
-                if not text:
+                if not text or turn.get("truncated"):
                     continue
                 value = turn["text"] + ("\n\n" if turn["text"] else "") + text
                 turn["text"], turn["truncated"] = clip_text(value, REPLY_LIMIT), len(value.encode()) > REPLY_LIMIT
@@ -629,14 +638,20 @@ def view(config, session_id, path=None):
     queued_title = ""
     for sent in state.get("sent", []):
         if sent["id"] not in known:
-            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "", "status": "interrupted" if sent.get("interrupted") else "queued"})
+            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "", "status": "interrupted" if sent.get("interrupted") or not running else "queued"})
             if not queued_title and isinstance(sent.get("text"), str) and sent["text"].strip():
                 queued_title = sent["text"][:40]
     display = state.get("display")
     if turns and display and state.get("busy") and display.get("text"):
         text = display["text"]
-        if not turns[-1]["text"].endswith(text):
-            turns[-1]["text"] = clip_text((turns[-1]["text"] + "\n\n" + text).strip(), REPLY_LIMIT)
+        turn = turns[-1]
+        if not turn.get("truncated") and not turn["text"].endswith(text):
+            value = (turn["text"] + "\n\n" + text).strip()
+            turn["text"] = clip_text(value, REPLY_LIMIT)
+            if len(value.encode()) > REPLY_LIMIT:
+                turn["truncated"] = True
+        if display.get("truncated"):
+            turn["truncated"] = True
     if turns:
         if state.get("account_failure"):
             turns[-1]["status"] = "failed"
@@ -885,7 +900,7 @@ def hook(connection):
             # The same terminal now serves an empty session. An older handoff
             # must not replay its frozen history or trigger a quota switch here.
             for key in ("resume_task", "resume_transcript", "account_resume", "account_failure", "stopped",
-                        "busy", "pending_send", "display", "approvals"):
+                        "busy", "pending_send", "display", "approvals", "sent"):
                 state.pop(key, None)
         state["updated_at"] = time.time()
         state["cli_id"] = session_id
@@ -906,6 +921,8 @@ def hook(connection):
         own = event in ("Stop", "StopFailure") and state.get("pending_send") and delivered(payload, state["pending_send"])
         if event == "Stop" and (state.get("busy") or own) and not state.get("stopped") and not state.get("account_failure"):
             state["turn_done"] = state.get("turn_done", 0) + 1
+            state["turn_done_at"] = state["updated_at"]
+            state["turn_done_cli_id"] = session_id
         if event in ("Stop", "StopFailure", "SessionEnd"):
             state["busy"] = False
             if own or event == "SessionEnd":
@@ -920,7 +937,11 @@ def hook(connection):
             if current.get("id") != payload.get("message_id"):
                 current = {"id": payload.get("message_id"), "text": "", "index": -1}
             if payload.get("index", 0) > current["index"]:
-                current["text"] = clip_text(current["text"] + payload.get("delta", ""), REPLY_LIMIT)
+                if not current.get("truncated"):
+                    value = current["text"] + payload.get("delta", "")
+                    current["text"] = clip_text(value, REPLY_LIMIT)
+                    if len(value.encode()) > REPLY_LIMIT:
+                        current["truncated"] = True
                 current["index"] = payload.get("index", 0)
             state["display"] = current
     return {}

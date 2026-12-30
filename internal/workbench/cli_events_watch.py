@@ -110,7 +110,10 @@ def watch(request):
             done = done if isinstance(done, int) and done > 0 else 0
             if done > last_done.get(conn, 0):
                 last_done[conn] = done
-                if fresh:
+                completed_at = state.get("turn_done_at", updated)
+                completed_session = state.get("turn_done_cli_id", state.get("cli_id"))
+                if (not state.get("closed") and isinstance(completed_at, (int, float))
+                        and time.time() - completed_at <= max_age and completed_session == state.get("cli_id")):
                     emit({"id": f"{conn}:turn:{done}", "event": "turn_completed", "connection": conn,
                           "cli_id": state.get("cli_id", ""), "seq": done})
             approvals = state.get("approvals") if isinstance(state.get("approvals"), list) else []
