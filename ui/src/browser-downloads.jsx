@@ -275,7 +275,9 @@ function useDownloadHistory(open, sessionOnly, downloads) {
     if (copy) {
       const live = downloads.some(item => item.id === copy.id);
       if (sessionOnly && !live) return;
-      if (live || history.saved.some(item => item.id === copy.id)) remember(copy);
+      if (live || history.saved.some(item => item.id === copy.id)) {
+        remember({ ...copy, justSaved: true });
+      }
     } else {
       // A refresh hint has no trusted target. Keep the rows, but wait for a
       // successful lookup before allowing an ID to open a different file.
@@ -301,6 +303,12 @@ function useDownloadHistory(open, sessionOnly, downloads) {
       // A selected ID can be resolved before this older list arrives.
       const checked = new Map();
       reader.current = { refresh, signal, checked };
+      // Another window may have changed an ID since the previous read.
+      // Only the native receipt that prompted this refresh is still current.
+      setHistory(({ saved }) => ({
+        state: "loading",
+        saved: saved.map(({ justSaved, ...item }) => ({ ...item, stale: !justSaved })),
+      }));
       try {
         const value = await api("/browser/files/saved", undefined, "GET", {}, { signal });
         if (signal.aborted) return;
@@ -364,7 +372,7 @@ export function BrowserDownloads({
     const save = operation === "save";
     const cloud = save && remote && item.localSaved;
     let source = cloud ? item.liveDownload : item;
-    const check = !source || (!remote && !item.localSaved);
+    const check = !source || (!remote && (!item.localSaved || item.stale));
     setNotice(null);
     if (save || check) setRetrying(save ? `save:${item.id}` : operation);
     try {
@@ -596,6 +604,7 @@ export function BrowserDownloads({
                               }
                               key={operation}
                               disabled={retrying === `save:${item.id}` || item.verifyPath ||
+                                (item.stale && (remote || Boolean(retrying))) ||
                                 (!item.localSaved && (historyState !== "ready" || Boolean(retrying)))}
                               aria-label={tr(label)}
                               title={tr(label)}

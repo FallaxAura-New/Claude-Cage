@@ -11,7 +11,7 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
   const first = { id, name: "A.pdf", path: "/saved/A.pdf", ...instance };
   const next = { id, name: "B.pdf", path: "/saved/B.pdf", ...instance };
   let saved = first, reads = 0, holdSave, holdHistory;
-  let newer = [], detailReads = 0, downloads = [live];
+  let newer = [], detailReads = 0, failDetail = false, downloads = [live];
   const actions = [], suggestions = [];
   const { browser, page, errors } = await createWorkbench({
     clientContext: remote ? {
@@ -38,10 +38,12 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
       await page.route("**/api/browser/files/saved", async route => {
         assert.equal(route.request().headers()["x-cage-connection"], connection);
         reads++;
-        await route.fulfill({ json: holdHistory ? await holdHistory.promise : [...newer, saved].slice(0, 100) });
+        const json = holdHistory ? await holdHistory.promise : [...newer, saved].slice(0, 100);
+        await route.fulfill(json === null ? { status: 500, body: "无法读取已保存的位置" } : { json });
       });
       await page.route("**/api/browser/files/downloads/" + id, route => {
         assert.equal(route.request().headers()["x-cage-connection"], connection);
+        if (failDetail) return route.fulfill({ status: 500, body: "下载文件不可用" });
         detailReads++;
         const detail = remote ? live : detailReads === 1 ? { ...saved, id: "wrong-id" } : saved;
         return route.fulfill({ json: { ...detail, state: "saved" } });
@@ -114,7 +116,42 @@ for (const [remote, closed] of [[false, false], [false, true], [true, false], [t
     assert.equal(detailReads, 0, "a registered copy needs no lookup");
     const name = remote ? live.name : first.name;
     assert.deepEqual(suggestions, [name, name], "suggest the name of the file actually copied");
-    if (!closed) {
+    if (closed) {
+      // Another window changed the ID after the last successful read.
+      // An unavailable list must not authorize the old row's local actions.
+      const before = actions.length;
+      saved = first;
+      holdHistory = Promise.withResolvers();
+      await reopen();
+      holdHistory.resolve(null);
+      await panel.getByText("暂时无法读取下载记录，请重新打开列表。").waitFor();
+      assert.equal(await path.getAttribute("title"), next.path);
+      if (remote) {
+        // Cloud details can't tell us which local file the native ID opens.
+        for (const label of ["打开文件", "在文件夹中显示"]) assert.ok(await button(label).isDisabled());
+        assert.ok(await save.isEnabled(), "downloading again uses the cloud source");
+      } else {
+        holdSave = null;
+        failDetail = true;
+        await save.click();
+        await save.waitFor();
+        assert.equal(suggestions.length, 2, "Save As must wait for a verified source");
+        failDetail = false;
+        await button("打开文件").click();
+        assert.equal(actions.length, before, "stale history opened another file without verification");
+        await panel.getByText("下载文件不可用，请确认 Cage 已解锁且下载已完成").waitFor();
+        await button("在文件夹中显示").click();
+        await panel.getByText(first.path, { exact: true }).waitFor();
+        assert.equal(actions.length, before, "a changed target requires a new click");
+        await button("打开文件").click();
+        assert.equal(actions.length, before + 1);
+        assert.equal(actions.at(-1)[1], first.path);
+      }
+      holdHistory = null;
+      await reopen();
+      await panel.getByText((remote ? "本机：" : "") + first.path, { exact: true }).waitFor();
+      await button("打开文件").and(page.locator(":enabled")).waitFor();
+    } else {
       // Desktop exports can push B out of history while the browser still lists A.
       newer = Array.from({ length: 99 }, (_, n) => ({
         id: "other-" + n, name: n + ".txt", path: "/saved/" + n + ".txt", ...instance,
