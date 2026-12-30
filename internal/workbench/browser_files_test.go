@@ -381,6 +381,77 @@ func serveFileController(t *testing.T, s *Server, handler http.Handler) {
 	}
 }
 
+func TestNativeOpenPreservesUnreadableSaveAsUntilExplicitSave(t *testing.T) {
+	s := testServer(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(s.profile, "environment.json"), map[string]string{"directory": dir}); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(dir, "Downloads", "original.txt")
+	snapshot, err := json.Marshal(map[string]any{"downloads": []desktopclient.BrowserDownloadInfo{{
+		ID: testBrowserFileID, Name: filepath.Base(original), State: "saved", Path: guestPath(original),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ready = true
+	s.credentials.Token = "guest-token"
+	s.browserControl = browserClientForTest(t, s, browserTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/tabs" {
+			return nil, errors.New("unexpected guest request")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(snapshot))}, nil
+	}))
+	serveFileController(t, s, s.handler())
+
+	// Leave both files absent until Save As, so a regression can select the
+	// wrong path but cannot launch an application or reveal a real folder.
+	checkTarget := func(action, want string) {
+		t.Helper()
+		got, err := desktopclient.BrowserFile(s.configPath, action, testBrowserFileID, "")
+		if err == nil || got.Path != want {
+			t.Errorf("%s resolved %q, want %q (%v)", action, got.Path, want, err)
+		}
+	}
+	checkTarget("open", original) // No receipt yet.
+	path := desktopclient.SavedDownloadPath(s.profile, testBrowserFileID)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkTarget("open", "") // Present but inaccessible.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(path, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	checkTarget("open", "") // Damaged receipt.
+	checkTarget("reveal", "")
+
+	if err := os.MkdirAll(filepath.Dir(original), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(original, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(dir, "recovered.txt")
+	if _, err := desktopclient.BrowserFile(s.configPath, "save", testBrowserFileID, destination); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "original" {
+		t.Fatal("explicit Save As did not copy the available source", err)
+	}
+	if saved, err := desktopclient.ReadSavedDownload(s.profile, testBrowserFileID); err != nil || saved.Path != destination {
+		t.Fatal("explicit Save As did not restore a readable receipt", err)
+	}
+}
+
 func TestNativeSaveUsesAuthenticatedControllerAndPersistsChosenPath(t *testing.T) {
 	s := testServer(t)
 	serveFileController(t, s, s.handler())

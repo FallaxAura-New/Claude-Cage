@@ -188,6 +188,14 @@ func (ft NativeFiles) BrowserFile(action, id, destination string) (SavedDownload
 		if err != nil || status != 200 {
 			return result, errors.New("下载文件不可用，请确认 Cage 已解锁且下载已完成")
 		}
+		if action != "save" {
+			// The controller can fall back to the original for Save As.
+			// Open and Reveal must not silently switch away from a copy.
+			saved, readErr := ReadSavedDownload(saveProfile, id)
+			if (readErr != nil && !os.IsNotExist(readErr)) || (readErr == nil && saved.Path != item.Path) {
+				return result, errors.New("文件已移动、删除或暂时无法读取")
+			}
+		}
 		result = SavedDownload{ID: id, Name: item.Name, Path: item.Path}
 		if connection.Mode == "remote" {
 			result.Path = ""
