@@ -1,3 +1,4 @@
+import { localizeProjectDetail, projectMessageKeys } from "./project-messages.mjs";
 import { translate } from "./message-catalog.mjs";
 
 const JOB_NAMES = new Set([
@@ -92,6 +93,7 @@ export const browserControlFailureCodes = [
 export const backendMessageKeys = [
   ...browserSSHFailureCodes,
   ...browserControlFailureCodes,
+  ...projectMessageKeys,
   "app.version.certificate",
   "app.version.forbidden",
   "app.version.timeout",
@@ -761,6 +763,8 @@ export function localizeBackendMessage(message, localize = translate) {
   if (typeof message !== "string" || !message) return message || "";
   const trimmed = message.trim();
   if (!trimmed) return message;
+  const project = localizeProjectDetail(trimmed, localize);
+  if (project !== null) return project;
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
 
