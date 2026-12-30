@@ -370,7 +370,7 @@ function App() {
   const sidebarChildren = <>
     {notificationNotice && <Notice>{notificationNotice}</Notice>}
     {error && <Notice onRetry={refreshAll}>{error}</Notice>}
-    {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : <ProjectTree catalog={catalog} projectPath={current.project}
+    {gate ? <Notice onRetry={refreshAll}>{gate}</Notice> : <ProjectTree catalog={catalog} projectPath={project?.path || current.project}
       sessionID={current.tool === "code" ? session : ""} creating={creating || actionBusy} onNew={start} onAction={chooseSessionAction} formatTime={displayTime}
       onSession={(path,id) => {open(path,id,true); setDrawer(false);}} expanded={expanded}
       toggle={(path,next) => setExpanded(previous => new Map(previous).set(path,next))} />}
