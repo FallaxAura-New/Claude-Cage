@@ -45,13 +45,70 @@ Google 登录若提示“此浏览器或应用可能不安全”，先更新 Cag
 
 复制的地址包含本地访问凭据，不要分享给他人。组件进程重启后需重新复制代理地址。
 
-Cage 使用内嵌 Tailscale 节点。SSH 已自动配置私网传输，其他应用通过本地连接地址或 HTTP 代理访问 TCP 服务。系统 VPN、任意应用直接使用私网地址、UDP、子网路由和出口节点未启用。此功能不接管宿主机的 Tailscale 或系统网络。
+Cage 使用内嵌 Tailscale 节点，自动为已发现的设备配置 SSH 私网传输。其他应用通过本地连接地址或 HTTP 代理访问 TCP 服务。系统 VPN、任意应用直接使用私网地址、UDP、子网路由和出口节点未启用。此功能不接管宿主机的 Tailscale 或系统网络。
 
 ### 从 Cage SSH 到其他设备
 
-目标设备需开启远程登录或 SSH 服务。在「SSH 连接」中填写该设备的系统用户名，点击「复制 SSH 命令」，在 Cage 终端运行。认证使用目标 SSH 服务支持的密码或密钥，Cage 不会自动导入宿主机私钥。
+目标设备需开启 SSH 服务，并允许 Cage 通过私网访问对应的 TCP 端口。在「使用设备 → SSH 连接」填写目标系统用户名，点击「复制 SSH 命令」，在 Cage 终端运行。命令使用设备的私网 IPv4，首次连接请按下文核对主机身份。认证使用目标服务支持的密码或密钥，Cage 不会自动导入宿主机私钥。
 
-普通 `ssh`、SFTP 和使用 OpenSSH 的工具，也可使用设备的私网 IPv4、完整名称或短名称。Cage 为已发现设备维护专用的 OpenSSH 传输配置，保留用户原有规则。
+#### 用设备短名连接
+
+普通 `ssh`、SFTP 和使用 OpenSSH 的工具可直接用已发现设备的私网 IPv4、全名或短名。想在新对话中复用，优先选「使用设备」里全名的第一段。例如 `devbox.lab.example` 的短名是 `devbox`，可能与列表标题不同。短名有歧义时改用全名。
+
+以下示例通过公钥免密登录 Windows 或 Linux 的 OpenSSH 服务（端口 22）。若目标的该端口已由 [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh) 接管，请按它的规则授权。
+
+在 Cage 普通终端编辑 `~/.ssh/config`。保留 Cage 的全局 `Include`，不要编辑它指向的自动生成文件。在 `Include` 之后、通配规则之前加入下例，换成自己的短名、目标用户名和密钥路径。若后面紧接原有的全局设置，先用单独一行 `Host *` 恢复其作用范围。
+
+```text
+Host devbox
+    User alice
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    PreferredAuthentications publickey
+```
+
+在实际发起连接的终端运行 `ssh -G devbox`。确认 `proxycommand` 调用 `/usr/local/bin/tailnet` 的 `dial %h %p`，再核对 `hostname`、`port`、`user` 和每一项 `identityfile`。即使设置了 `IdentitiesOnly yes`，[多条密钥配置仍会累加](https://man.openbsd.org/ssh_config#IdentityFile)。`ssh -G` 只显示配置，不能证明已连通。
+
+**自定义别名要单独检查。** 分别运行 `ssh -G cage-target` 和 `ssh -G 100.88.2.4`（换成你的别名和私网 IPv4）。OpenSSH 通常按输入的名字匹配 `Host`。即使两者的 `hostname` 相同，别名也可能缺少私网代理。若私网 IP 也没有代理，先检查内置 Tailscale 的设备清单和全局 `Include`。
+
+若只有别名缺少代理，可改用短名，或将上例首行改成 `Host devbox cage-target`，在这段配置后为别名单独指定代理（替换示例 IP），再用 `ssh -G` 复查。
+
+```text
+Host cage-target
+    HostName 100.88.2.4
+    ProxyCommand /usr/local/bin/tailnet dial %h %p
+```
+
+#### 授权目标账号并核对主机身份
+
+**在目标设备上授权。** 优先复用 Cage 中的密钥对。没有时可用 `ssh-keygen -t ed25519` 创建，选择未占用的路径并相应调整 `IdentityFile`。私钥留在 Cage，只把对应 `.pub` 公钥交给目标管理员。按目标 `sshd` 生效的 `AuthorizedKeysFile` 查找授权文件。缺少该公钥时才追加一整行，保留已有条目和限制。面板中的「从其他设备 SSH 到 Cage」仅用于反向连接。
+
+- Linux 通常用目标账号的 `~/.ssh/authorized_keys`。目录和文件归该账号所有，常用权限分别为 `700`、`600`。
+- Windows 普通账号通常用目标用户目录下的 `.ssh\authorized_keys`。检查 `%ProgramData%\ssh\sshd_config` 中的 `Match Group administrators`。若命中[默认管理员规则](https://learn.microsoft.com/zh-cn/windows-server/administration/openssh/openssh-server-configuration#authorizedkeysfile)，匹配的管理员共用 `%ProgramData%\ssh\administrators_authorized_keys`。确认授权范围后再由管理员追加，文件 ACL 仅允许 Administrators 和 SYSTEM，后者需完全控制。
+
+**核对目标主机身份。** 通过目标控制台或可信管理通道取得 SSH 主机公钥指纹。以 Ed25519 为例，在目标设备上查看指纹的命令如下。
+
+- Linux 终端用 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`。
+- Windows PowerShell 用 `ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"`。
+
+使用默认的交互确认模式时，在 Cage 终端运行 `ssh devbox whoami`，仅在提示的算法和指纹一致时确认。已启用 `StrictHostKeyChecking yes` 时，先通过可信通道将主机公钥按生效的主机名或 IP 登记到对应的 `known_hosts`。指纹不符或已变更时停止连接，向管理员核实。
+
+新开一个 Cage 终端，沿用核对指纹时的目标名。私钥有口令时，确保这个终端能使用已解锁的 SSH agent。用 `-S none` 避免复用旧连接，核对两条命令的退出码均为 0，且账号和主机名符合预期。
+
+```sh
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes devbox whoami
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes devbox hostname
+```
+
+仅凭返回值无法确定实际通道和密钥。如有疑问，给 `ssh` 加上 `-v`，在本地检查执行的代理命令和服务端接受的公钥。超时先查内置 Tailscale、代理和端口，`Permission denied (publickey)` 则查目标账号、密钥和授权文件权限。
+
+#### 在新对话中复用设备称呼
+
+在 Cage 普通终端打开 `~/.claude/CLAUDE.md`，保留原文，追加一句「当我说‘测试主机’时，请在 Cage 终端用 `ssh devbox` 执行我指定的命令。」Cage 中的 Claude Code 终端和 Desktop 本地 Code 标签页可[共享用户指令](accounts.md#共享技能插件钩子和记忆)。若提示同名文件冲突，先按账号指南处理。
+
+Desktop 普通聊天可在[账号指令](https://support.claude.com/en/articles/10185728-use-claude-s-personalization-features)（Settings → Your Claude → Instructions）单独保存称呼。指令不会授予终端权限。新开对话，试问「请在测试主机上分别执行 whoami 和 hostname」。确认所用工具能访问同一 Cage 环境的 SSH 配置，并核对结果。没有这类工具时请切到 Code。
+
+以上流程改编自 [RUOKUNH 的 Cage 0.2.2 操作记录](https://github.com/Lee-xeo/Claude-Cage/issues/1203)。原记录在自定义别名 `cage-target` 的配置中为账号 Desktop 显式指定了普通用户家目录，如 `ProxyCommand env HOME=/home/guest /usr/local/bin/tailnet dial %h %p`（替换示例目录）。自 0.2.3 起，[`tailnet dial` 会在 Desktop 家目录找不到控制文件时再查普通用户家目录](https://github.com/Lee-xeo/Claude-Cage/pull/1160)，通常无需指定 `HOME`。自定义别名仍需单独核对。
 
 ## 从其他设备 SSH 到 Cage
 
