@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
@@ -52,6 +55,10 @@ func SavedDownloadPath(profile, id string) string {
 	return filepath.Join(profile, "browser-downloads", id+".json")
 }
 
+// ErrInvalidSavedDownload distinguishes damaged contents from an I/O failure
+// that a desktop import should retry.
+var ErrInvalidSavedDownload = errors.New("下载位置记录无效")
+
 func ReadSavedDownload(profile, id string) (SavedDownload, error) {
 	var saved SavedDownload
 	if !BrowserFileID.MatchString(id) {
@@ -66,13 +73,45 @@ func ReadSavedDownload(profile, id string) (SavedDownload, error) {
 		return saved, err
 	}
 	defer f.Close()
-	if err = json.NewDecoder(io.LimitReader(f, 16384)).Decode(&saved); err != nil {
+	const limit = 16 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
 		return saved, err
 	}
-	if saved.ID != id || !filepath.IsAbs(saved.Path) || !BrowserDownloadName(saved.Name) {
-		return saved, errors.New("下载位置记录无效")
+	// encoding/json substitutes U+FFFD for invalid text. That can name a
+	// different, existing file. A literal U+FFFD is a valid path character.
+	if len(data) > limit || !utf8.Valid(data) || json.Unmarshal(data, &saved) != nil || !validDownloadSurrogates(data) ||
+		saved.ID != id || !filepath.IsAbs(saved.Path) || !BrowserDownloadName(saved.Name) {
+		return SavedDownload{}, ErrInvalidSavedDownload
 	}
 	return saved, nil
+}
+
+// Unmarshal has already checked the escape syntax, but accepts lone UTF-16
+// surrogates. Skip escaped backslashes and require each surrogate to pair.
+func validDownloadSurrogates(data []byte) bool {
+	for i := 0; i+6 <= len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if data[i+1] != 'u' {
+			i++
+			continue
+		}
+		first, _ := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
+		if !utf16.IsSurrogate(rune(first)) {
+			continue
+		}
+		if i+12 > len(data) || string(data[i+6:i+8]) != "\\u" {
+			return false
+		}
+		second, _ := strconv.ParseUint(string(data[i+8:i+12]), 16, 16)
+		if utf16.DecodeRune(rune(first), rune(second)) == utf8.RuneError {
+			return false
+		}
+		i += 11
+	}
+	return true
 }
 
 func RememberDownload(profile string, saved SavedDownload, firstOnly bool) error {
@@ -98,13 +137,18 @@ func RememberDownload(profile string, saved SavedDownload, firstOnly bool) error
 		time.Sleep(25 * time.Millisecond)
 	}
 	defer UnlockController(lock)
+	path := SavedDownloadPath(profile, saved.ID)
 	if firstOnly {
-		if _, err = ReadSavedDownload(profile, saved.ID); err == nil {
+		// A default snapshot may fill a missing receipt only. An unreadable
+		// receipt can still point to the user's Save As destination.
+		if _, err := os.Lstat(path); err == nil {
 			return nil
+		} else if !os.IsNotExist(err) {
+			return errors.New("文件已移动、删除或暂时无法读取")
 		}
 	}
 	saved.SavedAt = time.Now().UTC()
-	return WritePrivate(SavedDownloadPath(profile, saved.ID), saved)
+	return WritePrivate(path, saved)
 }
 
 // BrowserFile is called by native dialogs, which supply the chosen path. HTTP
