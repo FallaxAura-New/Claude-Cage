@@ -178,9 +178,29 @@ func TestHostCLIStartBootsOnceWithoutSharingOrLoggingIn(t *testing.T) {
 	s.account.mu.Lock()
 	s.account.setKey(make([]byte, 32))
 	s.account.mu.Unlock()
-	for range 2 {
-		if code, err := HostCLI(ctx, s.configPath, "start", nil, null, null, null); code != 0 || err != nil {
-			t.Fatalf("start: code=%d err=%v", code, err)
+	// Public start also needs the warning on reuse, when no vm-start job runs (#2039).
+	network := filepath.Join(s.profile, "state", "network")
+	if err := os.MkdirAll(filepath.Dir(network), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		language, rules, quiet, warning string
+		count                           int
+	}{
+		{"zh-CN", "allow localhost:9222", "", "忽略", 1},
+		{"ru", "domain example.test", "", "игнорируют", 1},
+		{"zh-CN", "# allow localhost:9222", "", "", 0},
+		{"zh-CN", "allow 127.0.0.1:9222", "1", "外网尚未放行", 0},
+	} {
+		t.Setenv("AGENT_VM_QUIET", tc.quiet)
+		setHostCLILanguage(t, s, tc.language)
+		if err := os.WriteFile(network, []byte(tc.rules), 0600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, stderr, err := runHostCLIForTest(t, s, "start")
+		if code != 0 || err != nil || strings.Contains(out, "state/network") ||
+			strings.Count(stderr, "state/network") != tc.count || !strings.Contains(stderr, tc.warning) {
+			t.Errorf("start %q: code=%d stdout=%q stderr=%q err=%v", tc.rules, code, out, stderr, err)
 		}
 	}
 	if boots != 1 || !s.vmRunning() || s.hostCLIBrowser.ID != "" {
