@@ -412,7 +412,7 @@ func (e *app) buildBase(ctx context.Context, in install, disk, memory, cpus int)
 		fmt.Fprintf(e.io.Stderr, "Error: %v\n", err)
 		return 1
 	}
-	warnDomains(e.state, e.io.Stderr)
+	warnNetworkPolicy(e.state, e.io.Stderr)
 	// A directory without a VM definition cannot be resumed.
 	if d := filepath.Join(LimaHome(e.state), building); isDirNoYAML(d) {
 		fmt.Fprintf(e.io.Stderr, "Detected partial VM state at %s (no lima.yaml): cleaning up.\n", d)
