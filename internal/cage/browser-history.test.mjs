@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -144,4 +144,61 @@ test("first Firefox startup keeps recent public Chromium visits without restorin
   const old = new DatabaseSync(source, { readOnly: true });
   try { assert.equal(old.prepare("SELECT count(*) AS n FROM urls").get().n, 6); }
   finally { old.close(); }
+});
+
+test("failed phone history reads never turn into an empty list or a replacement file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "cage-phone-history-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new PhoneHistoryStore({ directory: dir });
+  const profile = "a".repeat(64), other = "b".repeat(64);
+  const url = "https://example.org/next";
+  const path = store.file(profile);
+  assert.deepEqual(await store.request(profile, {}), { items: [] });
+  await store.record(profile, "https://example.org/first", "First");
+  const original = await readFile(path, "utf8");
+
+  const unavailable = { status: 503, message: "浏览历史暂时不可用，请重试" };
+  // Corrupt one byte of a title without breaking the surrounding JSON.
+  const invalidUTF8 = Buffer.from(original);
+  invalidUTF8[invalidUTF8.indexOf("First")] = 0xff;
+  for (const data of [original.slice(0, -1), "", "null", "[]", "{}", '{"items":{}}', invalidUTF8]) {
+    await writeFile(path, data);
+    // A background visit can be queued before the manual request returns.
+    const attempts = [
+      store.request(profile, { mode: "list" }),
+      store.record(profile, url, "Next"),
+      store.request(profile, { mode: "delete", url }),
+      store.request(profile, { mode: "clear", range: "hour" }),
+      store.request(profile, { mode: "clear", range: "all" }),
+    ];
+    await Promise.all(attempts.map(call => assert.rejects(call, unavailable)));
+    assert.deepEqual(await readFile(path), Buffer.from(data));
+  }
+
+  await store.record(other, "https://example.org/other");
+  assert.equal((await store.request(other, {})).items.length, 1);
+  // A repaired file can be used without restarting the phone browser.
+  await writeFile(path, original);
+  await store.record(profile, url, "Next");
+  const { items } = await store.request(profile, {});
+  assert.deepEqual(items.map(item => item.title).sort(), ["First", "Next"]);
+});
+
+test("phone history reports storage errors without exposing filesystem paths", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "cage-phone-history-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new PhoneHistoryStore({ directory: dir });
+  const profile = "c".repeat(64);
+  const path = store.file(profile);
+  const unavailable = { status: 503, message: "浏览历史暂时不可用，请重试" };
+  // A directory in place of a file fails even on systems that ignore chmod.
+  await mkdir(path, { recursive: true });
+  await assert.rejects(store.request(profile, {}), unavailable);
+  await rm(path, { recursive: true });
+  await store.record(profile, "https://example.org/");
+  const original = await readFile(path, "utf8");
+  await mkdir(path + ".phone-next");
+  await assert.rejects(store.request(profile, { mode: "clear", range: "day" }), unavailable);
+  assert.equal(await readFile(path, "utf8"), original);
+  assert.equal((await store.request(profile, {})).items.length, 1);
 });
