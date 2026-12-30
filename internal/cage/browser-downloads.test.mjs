@@ -434,8 +434,8 @@ test("two different completed destinations are a conflict even when timestamps d
   const primary = join(f.directory, "download-state.json");
   const pending = join(f.directory, "download-state.pending.json");
   const item = { id: randomUUID(), name: "a.txt", state: "saved" };
-  const original = JSON.stringify([{ ...item, path: "/original/a.txt", updatedAt: "2025-01-01T00:00:00Z" }]);
-  const other = JSON.stringify([{ ...item, path: "/other/a.txt", updatedAt: "2025-01-02T00:00:00Z" }]);
+  const original = JSON.stringify([{ ...item, path: "/original/a.txt", updatedAt: "2025-01-01T00:00:00.000Z" }]);
+  const other = JSON.stringify([{ ...item, path: "/other/a.txt", updatedAt: "2025-01-02T00:00:00.000Z" }]);
   writeFileSync(primary, original);
   writeFileSync(pending, other);
   const reopened = new DownloadManager(f.options);
