@@ -76,14 +76,18 @@ export function usageSeries(calendar, days, metric, mode, today) {
       if (value !== null) bucket.value = (bucket.value || 0) + value;
     }
   }
+  // Keep one empty day or week before the first measurement. A recorded
+  // zero is meaningful, and an entirely empty year keeps its calendar range.
+  const first = buckets.findIndex(bucket => bucket.value !== null);
+  const series = first > 1 ? buckets.slice(first - 1) : buckets;
   if (mode === "cumulative") {
     let sum = 0, recorded = false;
-    return buckets.map(bucket => {
+    return series.map(bucket => {
       if (bucket.value !== null) { sum += bucket.value; recorded = true; }
       return { ...bucket, value: recorded ? sum : null };
     });
   }
-  return buckets;
+  return series;
 }
 export function compactTokens(value, locale = "zh-CN") {
   return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);

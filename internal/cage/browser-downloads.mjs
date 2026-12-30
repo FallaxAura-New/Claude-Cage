@@ -1,7 +1,8 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 
+const manifestLimit = 1 << 20;
 const historyLimit = 50;
 const activeLimit = 50;
 const recoverableLimit = 50;
@@ -12,11 +13,9 @@ const unreadableSource = "文件已移动、删除或暂时无法读取";
 export class DownloadManager {
   constructor({ directory, save, changed = () => {}, cancel = () => {} }) {
     this.directory = directory;
-    this.manifest = join(directory, "download-state.json");
     this.save = save;
     this.changed = changed;
     this.cancel = cancel;
-    this.records = new Map();
     this.queue = Promise.resolve();
     this.lastProgress = 0;
     mkdirSync(join(directory, "Downloads"), { recursive: true });
@@ -36,27 +35,41 @@ export class DownloadManager {
     return record.state === "failed" && record.sourceReady && this.sourceExists(record.id) !== false;
   }
 
-  restore() {
+  // Missing history is empty. An unreadable history must survive new transfers.
+  readHistory(path) {
+    // A dangling link is an existing entry, not an empty manifest.
     try {
-      if (!existsSync(this.manifest)) return;
-      const fd = openSync(this.manifest, "r");
+      if (!lstatSync(path).isFile()) return null;
+    } catch (error) {
+      return error.code === "ENOENT" ? new Map() : null;
+    }
+    try {
+      const fd = openSync(path, "r");
       let data;
       try {
-        const buffer = Buffer.alloc((1 << 20) + 1);
+        const buffer = Buffer.alloc(manifestLimit + 1);
         let size = 0, n;
         while (size < buffer.length && (n = readSync(fd, buffer, size, buffer.length - size, null)) > 0) size += n;
-        if (size > 1 << 20) throw new Error("Download manifest too large");
+        if (size > manifestLimit) throw new Error("Download manifest too large");
         data = buffer.subarray(0, size);
       } finally { closeSync(fd); }
-      const records = JSON.parse(data);
+      const records = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+      const restored = new Map();
       if (!Array.isArray(records) || records.length > activeLimit + recoverableLimit + historyLimit) throw new Error("Invalid download manifest");
       for (const item of records) {
-        if (!guidPattern.test(item.id) || typeof item.name !== "string" || item.name.length > 1024 || basename(item.name) !== item.name) continue;
+        if (typeof item?.id !== "string" || !guidPattern.test(item.id) || restored.has(item.id) ||
+            typeof item.name !== "string" || !item.name || item.name.length > 1024 || basename(item.name) !== item.name ||
+            (item.sourceReady !== undefined && typeof item.sourceReady !== "boolean") ||
+            (item.path !== undefined && (typeof item.path !== "string" || item.path.length >= 8192)) ||
+            (item.updatedAt !== undefined && typeof item.updatedAt !== "string") ||
+            (item.error !== undefined && typeof item.error !== "string") ||
+            (item.receivedBytes !== undefined && !Number.isFinite(item.receivedBytes)) ||
+            (item.totalBytes !== undefined && !Number.isFinite(item.totalBytes))) return null;
         const record = { id: item.id, name: item.name, state: item.state,
-          receivedBytes: Number(item.receivedBytes) || 0, totalBytes: Number(item.totalBytes) || 0,
+          receivedBytes: item.receivedBytes ?? 0, totalBytes: item.totalBytes ?? 0,
           updatedAt: item.updatedAt, sourceReady: item.sourceReady === true,
-          ...(typeof item.path === "string" && item.path.length < 8192 ? { path: item.path } : {}),
-          ...(typeof item.error === "string" ? { error: item.error.slice(0, 300) } : {}) };
+          ...(item.path !== undefined ? { path: item.path } : {}),
+          ...(item.error !== undefined ? { error: item.error.slice(0, 300) } : {}) };
         if (record.state === "downloading") {
           record.state = "failed";
           record.sourceReady = false;
@@ -65,15 +78,63 @@ export class DownloadManager {
           record.state = "failed";
           record.error = "保存过程被中断。源文件仍在时可以重试；否则请检查 Downloads 中的文件。";
         }
-        if (!terminalStates.has(record.state)) continue;
+        if (!terminalStates.has(record.state)) return null;
         record.retryable = this.isRecoverable(record);
-        this.records.set(record.id, record);
+        restored.set(record.id, record);
       }
-      this.persist();
+      return restored;
     } catch {
-      // Do not trust or expose arbitrary content from a damaged manifest.
-      this.records.clear();
+      return null;
     }
+  }
+
+  restore() {
+    const primaryPath = join(this.directory, "download-state.json");
+    const pendingPath = join(this.directory, "download-state.pending.json");
+    const history = this.readHistory(primaryPath);
+    const pending = this.readHistory(pendingPath);
+    // Only write to the secondary file while the original is unreadable.
+    this.manifest = history ? primaryPath : pending ? pendingPath : null;
+    this.records = history ?? pending ?? new Map();
+    if (!history || !pending?.size) {
+      if (this.records.size) this.persist();
+      return;
+    }
+
+    // Either file can be newer after a failed cleanup and a later retry.
+    // Keep both files when an actual conflict cannot be ordered reliably.
+    const time = item => {
+      const ms = Date.parse(item.updatedAt);
+      return Number.isFinite(ms) && new Date(ms).toISOString() === item.updatedAt ? ms : 0;
+    };
+    const merged = new Map(history);
+    for (const [id, record] of pending) {
+      const current = history.get(id);
+      if (current) {
+        if (JSON.stringify(current) === JSON.stringify(record)) continue;
+        if (!time(current) || !time(record) || time(current) === time(record)) return;
+        // Only a failed transfer can be retried or discarded. Two different
+        // final destinations cannot be reconciled by the clock alone.
+        const previous = time(current) < time(record) ? current : record;
+        if (previous.state !== "failed") return;
+        if (previous === record) continue;
+      }
+      merged.set(id, record);
+    }
+    this.records = new Map([...merged].sort(([, a], [, b]) => time(a) - time(b)));
+    const data = this.prepareHistory();
+    if (!data) {
+      // Keep the primary history usable. Retry the merge on a later startup.
+      this.records = history;
+      return;
+    }
+    if (!this.writeHistory(data)) return;
+    try {
+      // Ensure the replacement is durable before retiring the other copy.
+      const fd = openSync(this.directory, "r");
+      try { fsyncSync(fd); } finally { closeSync(fd); }
+      unlinkSync(pendingPath);
+    } catch { /* The next startup can safely repeat the merge. */ }
   }
 
   prune() {
@@ -95,20 +156,31 @@ export class DownloadManager {
     for (const record of finished.slice(0, Math.max(0, finished.length - historyLimit))) this.records.delete(record.id);
   }
 
-  persist() {
+  prepareHistory() {
     this.prune();
-    const temporary = this.manifest + "." + randomUUID() + ".tmp";
-    let fd;
+    if (!this.manifest || this.records.size > activeLimit + recoverableLimit + historyLimit) return null;
     try {
-      fd = openSync(temporary, "wx", 0o600);
-      writeFileSync(fd, JSON.stringify([...this.records.values()]));
-      fsyncSync(fd);
-      closeSync(fd);
-      fd = undefined;
+      const data = JSON.stringify([...this.records.values()]);
+      return Buffer.byteLength(data) <= manifestLimit ? data : null;
+    } catch { return null; }
+  }
+
+  persist() {
+    const data = this.prepareHistory();
+    return data !== null && this.writeHistory(data);
+  }
+
+  writeHistory(data) {
+    const temporary = this.manifest + "." + randomUUID() + ".tmp";
+    try {
+      const fd = openSync(temporary, "wx", 0o600);
+      try {
+        writeFileSync(fd, data);
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
       renameSync(temporary, this.manifest);
       return true;
     } catch {
-      if (fd !== undefined) closeSync(fd);
       try { unlinkSync(temporary); } catch {}
       return false;
     }

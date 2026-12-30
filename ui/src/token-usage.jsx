@@ -21,7 +21,7 @@ function usd(value) {
 function UsageCurve({ series, mode, metric }) {
   const tr = useTranslation();
   const locale = activeInterfaceLanguage();
-  const [hover, setHover] = useState(null);
+  const [hoveredDate, setHoveredDate] = useState(null);
   const tickLabels = useRef(null);
   const [tickWidth, setTickWidth] = useState(0);
   const width = 960, height = 220, top = 16, bottom = 32;
@@ -68,7 +68,9 @@ function UsageCurve({ series, mode, metric }) {
       )
       .join(" ");
   }, [series, max, left]);
-  const hoveredPoint = hover === null ? null : series[hover];
+  // A refresh can move the start of the visible period.
+  const hover = series.findIndex(point => point.date === hoveredDate);
+  const hoveredPoint = series[hover];
   const point = typeof hoveredPoint?.value === "number" ? hoveredPoint : null;
   const label = tr(tokenMetrics.find(([key])=>key===metric)?.[1]);
   const pointLabel = point => {
@@ -78,7 +80,7 @@ function UsageCurve({ series, mode, metric }) {
   const caption = metric==="cost" ? tr("费用和占比仅含已定价部分。") :
     mode==="cumulative" ? tr("累计曲线汇总所选年份内已记录的 Token。") : tr("无记录的日期留空；周用量汇总该周已有记录。");
   return <>
-    <div className="token-curve-scroll"><svg className="token-curve" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={mode === "weekly" ? tr("每周{0}曲线", label) : mode === "cumulative" ? tr("累计{0}曲线", label) : tr("每日{0}曲线", label)} onMouseLeave={()=>setHover(null)}>
+    <div className="token-curve-scroll"><svg className="token-curve" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={mode === "weekly" ? tr("每周{0}曲线", label) : mode === "cumulative" ? tr("累计{0}曲线", label) : tr("每日{0}曲线", label)} onMouseLeave={()=>setHoveredDate(null)}>
       <defs>
         <linearGradient id="token-curve-fill" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--success)" stopOpacity="0.18" />
@@ -92,11 +94,11 @@ function UsageCurve({ series, mode, metric }) {
       {areaPath && <path d={areaPath} fill="url(#token-curve-fill)" />}
       {point && <line x1={x(hover)} x2={x(hover)} y1={top} y2={height-bottom} className="token-curve-guide" />}
       <path d={path} className="token-curve-line" />
-      {series.map((point,index) => point.value === null ? null : <g key={point.date} onMouseEnter={()=>setHover(index)}>
+      {series.map((point,index) => point.value === null ? null : <g key={point.date} onMouseEnter={()=>setHoveredDate(point.date)}>
         <circle cx={x(index)} cy={y(point.value)} r={10} className="token-curve-hit" />
         <circle cx={x(index)} cy={y(point.value)} r={hover===index ? 5 : 2.5} tabIndex={0}
           className="token-curve-dot" role="img" aria-label={pointLabel(point)}
-          onFocus={()=>setHover(index)} onBlur={()=>setHover(null)} />
+          onFocus={()=>setHoveredDate(point.date)} onBlur={()=>setHoveredDate(null)} />
       </g>)}
       {[0,Math.floor((series.length-1)/2),series.length-1].filter((n,index,items)=>n>=0&&items.indexOf(n)===index)
         .map(index=><text key={index} x={x(index)} y={height-8} direction="ltr" textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
