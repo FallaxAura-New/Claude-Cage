@@ -342,3 +342,17 @@ test("UI font suggestions match each desktop platform", () => {
   assert.ok(uiFontSuggestionsForPlatform({ isWindows: true }).includes("Segoe UI Variable"));
   assert.ok(uiFontSuggestionsForPlatform({}).includes("PingFang SC"));
 });
+
+test("terminal IME composition view follows terminal theme colors instead of xterm hardcoded black/white", () => {
+  const lightVars = themeVariables(defaultAppearance.lightTheme, "light");
+  assert.equal(lightVars["--terminal-bg"], defaultAppearance.lightTheme.surface);
+  assert.equal(lightVars["--terminal-fg"], defaultAppearance.lightTheme.ink);
+
+  const customTheme = {
+    ...defaultAppearance.lightTheme,
+    terminal: { background: "#1e1e1e", foreground: "#d4d4d4" },
+  };
+  const customVars = themeVariables(customTheme, "light");
+  assert.equal(customVars["--terminal-bg"], "#1e1e1e");
+  assert.equal(customVars["--terminal-fg"], "#d4d4d4");
+});
