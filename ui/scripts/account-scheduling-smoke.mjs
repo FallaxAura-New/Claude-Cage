@@ -95,6 +95,10 @@ try{
   assert.equal(scheduling.switch_policy,"allow");
   const accountA = page.getByRole("article",{name:"账号 A",exact:true});
   await accountA.getByRole("button",{name:"设置",exact:true}).click();
+  await accountA.getByRole("button",{name:"设为默认账号",exact:true}).click();
+  await accountA.getByText("默认账号",{exact:true}).waitFor();
+  assert.equal(defaultAccount,"a");
+  assert.equal(await accountA.getByRole("button",{name:"设为默认账号",exact:true}).count(),0);
   await accountA.getByRole("textbox",{name:"账号 A 的接续分组"}).fill("本人账号");
   await accountA.getByRole("button",{name:"保存",exact:true}).click();
   assert.equal(profiles.find(a=>a.id==="a").handoff_group,"本人账号");

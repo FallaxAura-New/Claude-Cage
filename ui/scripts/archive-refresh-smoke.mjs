@@ -32,12 +32,28 @@ page.setDefaultTimeout(6000);
 try {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "已归档会话" }).click();
-  const panel = page.getByRole("region", { name: "已归档会话" });
+  const panel = page.getByRole("region", { name: "已归档会话", exact: true });
   await panel.getByRole("checkbox", { name: "全选当前筛选结果" }).check();
   const remove = panel.getByRole("button", { name: "批量删除", exact: true });
   await remove.click();
   const confirm = panel.getByRole("group", { name: "确认批量永久删除会话" });
   await confirm.waitFor();
+
+  // Sidebar and content gutters can leave less room than the viewport suggests.
+  const desktop = page.viewportSize();
+  for (const width of [720, 651]) {
+    await page.setViewportSize({ width, height: desktop.height });
+    const dimensions = await panel.evaluate(root => {
+      const area = root.getBoundingClientRect();
+      const clipped = [...root.querySelectorAll("button")].filter(button => {
+        const box = button.getBoundingClientRect();
+        return box.width && (box.left < area.left - 1 || box.right > area.right + 1);
+      }).map(button => button.textContent);
+      return { overflow: root.scrollWidth - root.clientWidth, clipped };
+    });
+    assert.deepEqual(dimensions, { overflow: 0, clipped: [] }, `archive width ${width}`);
+  }
+  await page.setViewportSize(desktop);
   sessions.shift();
   await Promise.all([archiveRead(), page.clock.fastForward(5500)]);
   await panel.getByText("已选择 1 个会话", { exact: true }).waitFor();

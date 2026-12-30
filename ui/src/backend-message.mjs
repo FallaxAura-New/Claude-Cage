@@ -1,3 +1,4 @@
+import { localizeProjectDetail, projectMessageKeys } from "./project-messages.mjs";
 import { translate } from "./message-catalog.mjs";
 
 const JOB_NAMES = new Set([
@@ -92,6 +93,7 @@ export const browserControlFailureCodes = [
 export const backendMessageKeys = [
   ...browserSSHFailureCodes,
   ...browserControlFailureCodes,
+  ...projectMessageKeys,
   "app.version.certificate",
   "app.version.forbidden",
   "app.version.timeout",
@@ -497,6 +499,12 @@ export const backendMessageKeys = [
   "设置已保存，后续操作已被{0}取消",
   "设置已保存，{0}",
   ...JOB_NAMES,
+  "无法读取容器配置，尚未确认环境已停止",
+  "请恢复原有容器配置后重试。",
+  "无法确认环境已停止：环境进程状态异常（例如虚拟机管理进程已退出而虚拟机仍在运行）",
+  "Cage 已保留环境。请重试停止；仍失败时在设置中导出诊断包，不要删除环境目录。",
+  "打开“操作详情”查看最后的错误；仍无法判断时，在设置中导出诊断包，并附上出错时正在执行的操作。",
+  "打开“操作详情”查看失败记录；仍无法处理时，在设置中导出诊断包，并附上出错时正在执行的操作。",
   "{0}失败：{1}。{2}",
   "{0}失败：{1}。",
   "请检查宿主机到镜像站的网络连接，或稍后继续安装。",
@@ -755,6 +763,8 @@ export function localizeBackendMessage(message, localize = translate) {
   if (typeof message !== "string" || !message) return message || "";
   const trimmed = message.trim();
   if (!trimmed) return message;
+  const project = localizeProjectDetail(trimmed, localize);
+  if (project !== null) return project;
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
 

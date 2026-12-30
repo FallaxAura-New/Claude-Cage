@@ -360,6 +360,96 @@ do {
 `, { swift: true });
 });
 
+test("iOS suppresses shake-to-undo only while the selected remote display is visible", { skip: process.platform !== "darwin" }, t => {
+  const src = readFileSync(join(here, "../ios/CageMobile/CageMobile.swift"), "utf8");
+  run(t, String.raw`
+import Foundation
+final class UIApplication {
+    static let shared = UIApplication()
+    var applicationSupportsShakeToEdit = true
+}
+struct Host: Equatable { let pin: String }
+final class CMConnection {
+    func close() {}
+}
+final class WKWebView {
+    func stopLoading() {}
+    var navigationDelegate: String?
+    var configuration: WKWebView { self }
+    var userContentController: WKWebView { self }
+    func removeScriptMessageHandler(forName: String) {}
+    func evaluateJavaScript(_ script: String) {}
+}
+${part(src, "struct ConnectedDevice:", "final class DeviceWebBridge")}
+final class Probe {
+    var devices: [ConnectedDevice] = [] { didSet { syncShakeToEdit() } }
+    var selectedDeviceID: String? { didSet { syncShakeToEdit() } }
+    var showingWorkspace = false { didSet { syncShakeToEdit() } }
+    var showingSettings = false { didSet { syncShakeToEdit() } }
+    var didBackground = false { didSet { syncShakeToEdit() } }
+    var session: CMConnection?
+    var selectedDevice: ConnectedDevice? { devices.first { $0.id == selectedDeviceID } }
+    var navigationDelegates: [String: AnyObject] = [:]
+    var workspaceRevision = 0
+    let linkQueue = DispatchQueue.main
+    private var remoteDisplayDevices: Set<String> = []
+    private var savedShakeToEdit: Bool?
+    func publishDevices() {}
+    ${part(src, "func setRemoteDisplayActive(", "func leaveWorkspace()")}
+    ${part(src, "func leaveWorkspace()", "func openArchivedSessions()")}
+    ${part(src, "func selectDevice(", "func nameDevice(")}
+    ${part(src, "func disconnectDevice(", "func disconnect()")}
+}
+func device(_ id: String) -> ConnectedDevice {
+    ConnectedDevice(id: id, name: id, host: Host(pin: id), connection: nil, webView: WKWebView())
+}
+// 1. Default shake-to-undo ON: suppressed only while active remote display is visible.
+UIApplication.shared.applicationSupportsShakeToEdit = true
+let p = Probe()
+p.devices = [device("A"), device("B")]
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Inactive device B reporting remoteDisplay must not suppress while A is shown.
+p.setRemoteDisplayActive("B", true)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Activating remote display on selected A suppresses shake-to-undo.
+p.setRemoteDisplayActive("A", true)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Opening settings restores; closing settings suppresses again.
+p.showingSettings = true
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.showingSettings = false
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Leaving workspace restores; re-selecting A suppresses again.
+p.leaveWorkspace()
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Backgrounding restores; foregrounding suppresses again.
+p.didBackground = true
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.didBackground = false
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Switching to B (which also has remoteDisplay active) keeps suppressed; turning off B restores.
+p.selectDevice("B")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.setRemoteDisplayActive("B", false)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Disconnecting A while A is active restores shake-to-undo and drops A.
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.disconnectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// 2. If user already had shake-to-undo OFF, entering and leaving never turns it ON.
+UIApplication.shared.applicationSupportsShakeToEdit = false
+p.setRemoteDisplayActive("B", true)
+p.selectDevice("B")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.setRemoteDisplayActive("B", false)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+`, { swift: true });
+});
+
 test("Android consumes only frames from the current camera", {
   skip: !existsSync(zxing) && "set ZXING_CORE or build Android to cache ZXing",
 }, t => {

@@ -307,6 +307,7 @@ def collect(root, home, accounts, cutoff=0, scan=True):
                                         (id,stamp,model,source,input,output,read,write,client,write_hour) VALUES (?,?,?,?,?,?,?,?,?,?)
                                         ON CONFLICT(id) DO UPDATE SET
                                         stamp=min(stamp,excluded.stamp),
+                                        model=CASE WHEN model='unknown' THEN excluded.model ELSE model END,
                                         source=CASE WHEN source=excluded.source THEN source ELSE 'unknown' END,
                                         client=CASE
                                             WHEN client_conflict=1 THEN 'unknown'

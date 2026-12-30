@@ -38,6 +38,33 @@ test("terminal creation and login errors reach the UI in the selected language",
   }
 });
 
+test("appearance read, save and Codex import errors use the workbench language", () => {
+  const appearance = read("../../internal/workbench/appearance.go");
+  const guest = read("../../internal/workbench/appearance_guest.go");
+  // Include validation of the saved profile. Guest sync errors do not reach
+  // the settings panel, so only take the reader from appearance_guest.go.
+  const messages = (source, functions) => new Set(source.split(/^func /m)
+    .filter(fn => functions.test(fn))
+    .flatMap(fn => Array.from(fn.matchAll(/errors\.New\("([^"]+)"\)/g), match => match[1])));
+  const load = messages(guest, /^loadSavedAppearance\(/);
+  const save = messages(appearance, /^(?:\(a Appearance\) validate|validateAppearanceTheme|\(s \*Server\) saveAppearance)\(/);
+  const codex = messages(appearance, /^(?:readCodexAppearance|\(s \*Server\) codexAppearance)\(/);
+  assert.ok(load.size >= 1 && save.size >= 12 && codex.size >= 3);
+  const cases = [["/appearance", "GET", load], ["/appearance", "POST", save], ["/appearance/codex", "GET", codex]];
+  for (const { id } of languages) {
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const tr = (key, ...args) => formatMessage(catalog[key] ?? key, ...args);
+    for (const [path, method, failures] of cases) {
+      for (const message of failures) {
+        const rendered = httpErrorMessage(path, 400, message + "\n", "text/plain; charset=utf-8", method, tr);
+        assert.ok(catalog[message]?.trim(), `${id}: ${message}`);
+        assert.equal(rendered, catalog[message]);
+        if (id !== "zh-TW") assert.doesNotMatch(rendered, /\p{Script=Han}/u);
+      }
+    }
+  }
+});
+
 test("localizeBackendMessage preserves original Chinese in default locale", () => {
   const errLocalNode = "本机代理端口不能用作节点。请导入原客户端的具体节点，在 Cage 中按中转到最终出口的顺序重新配置并应用";
   assert.equal(localizeBackendMessage(errLocalNode, formatMessage), errLocalNode);
@@ -264,6 +291,35 @@ test("browser SSH failure codes are localized once per code in every language, w
         const localized = localizeBackendMessage(`${operation}失败：${reason}（代码 ${code}）`, localize);
         assert.equal(localized, `${catalog[code]} (${code})`, `${id}: ${operation} ${code}`);
         if (id !== "zh-TW") assert.doesNotMatch(localized, /\p{Script=Han}/u, `${id}: Han leak for ${code}`);
+      }
+    }
+  }
+});
+
+test("native download errors use the workbench language", () => {
+  // Read the messages returned by browser-file. Invalid history records are
+  // handled by the reader and are not passed through to the download panel.
+  const source = read("../../internal/desktopclient/browser_file_desktop.go");
+  const failures = new Set();
+  for (const fn of source.split(/^func /m)) {
+    if (!/^(?:RememberDownload|\(ft NativeFiles\) BrowserFile|SaveDownloadedStream)\(/.test(fn)) continue;
+    for (const [, message] of fn.matchAll(/errors\.New\("([^"]+)"\)/g)) failures.add(message);
+  }
+  assert.ok(failures.size >= 14);
+  // GTK also rejects an invalid operation before invoking browser-file.
+  const gtk = read("../../desktop/linux/cage-desktop.c");
+  const invalid = gtk.match(/reply_error\(reply, "(下载操作[^"]+)"\)/u);
+  assert.ok(invalid);
+  failures.add(invalid[1]);
+  for (const { id } of languages) {
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const tr = (key, ...args) => formatMessage(catalog[key] ?? key, ...args);
+    for (const message of failures) {
+      assert.ok(catalog[message]?.trim(), `${id}: ${message}`);
+      for (const action of ["saveBrowserDownload", "browserDownloadAction"]) {
+        const rendered = nativeFailureMessage(action, message, tr);
+        assert.equal(rendered, catalog[message], `${id}: ${message}`);
+        if (id !== "zh-TW") assert.doesNotMatch(rendered, /\p{Script=Han}/u);
       }
     }
   }

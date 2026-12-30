@@ -130,6 +130,14 @@ export function TokenUsagePanel({ onConfirm }) {
       const value = await api("/token-usage",body);
       if (mounted.current && generation.current === request) {
         setData(value);
+        // A cleared or refreshed snapshot can remove filter options. Do not
+        // retain invisible selections that would hide newly collected records.
+        const rows = value.snapshot?.days || [];
+        const currentYear = (value.snapshot?.today || localToday()).slice(0, 4);
+        setYear(previous => previous === currentYear || rows.some(row => row.date.startsWith(previous + "-")) ? previous : "");
+        setModel(previous => previous === "all" || rows.some(row => row.model === previous) ? previous : "all");
+        setSource(previous => previous === "all" || rows.some(row => row.source === previous) ? previous : "all");
+        setClient(previous => previous === "all" || rows.some(row => usageClient(row) === previous) ? previous : "all");
         if (body || !mutationError.current) { mutationError.current=false; setError(""); }
       }
       return value;

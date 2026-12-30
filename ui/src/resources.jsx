@@ -13,7 +13,7 @@ const allocationFrom = (data) => ({
   disk_gib: data.disk_gib,
 });
 
-export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
+export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onSavingChange }) {
   const tr = useTranslation();
   const windowVisible = useWindowVisibility();
   const [data, setData] = useState(null);
@@ -22,6 +22,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState(false);
+  const savedRevision = React.useRef(0);
   useEffect(() => {
     if (data && data.runtime !== "container") {
       setDraft((current) => !current || (current.automatic && data.automatic) ? allocationFrom(data) : current);
@@ -29,27 +30,34 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   }, [data]);
   const save = async (event) => {
     event.preventDefault();
-    setStarting(true);
+    onSavingChange(true);
     setSaved(false);
     try {
       await api("/environment/resources", { allocation: draft });
-      const next = await api("/environment/resources");
+      // A poll already in flight may still return the pre-save allocation.
+      savedRevision.current++;
+      setError("");
+      let next;
+      try { next = await api("/environment/resources"); }
+      catch (e) { setReadError(e.message); return; }
+      setReadError("");
       setData(next);
       setDraft(allocationFrom(next));
       setSaved(true);
-      setError("");
     } catch (e) { setError(e.message); }
-    finally { setStarting(false); }
+    finally { onSavingChange(false); }
   };
   useEffect(() => {
     if (!windowVisible) return;
     let live = true;
     let timer;
     const refresh = async () => {
+      const revision = savedRevision.current;
+      const current = () => live && savedRevision.current === revision;
       try {
         const next = await api("/environment/resources");
-        if (live) { setData(next); setReadError(""); }
-      } catch (e) { if (live) setReadError(e.message); }
+        if (current()) { setData(next); setReadError(""); }
+      } catch (e) { if (current()) setReadError(e.message); }
       if (live) timer = setTimeout(refresh, 4000);
     };
     refresh();
@@ -80,7 +88,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
   const fresh = observation && Date.now() - Date.parse(observation.observed_at) < 10000;
   const resourceError = error || readError || data?.resource_error;
   const resourcesVerified = data?.resources_verified === true && !resourceError;
-  const busy = starting || status.job?.running;
+  const busy = saving || starting || status.job?.running;
   const dirty = draft && data && (draft.automatic !== data.automatic || (!draft.automatic && (draft.memory_gib !== data.memory_gib || draft.cpus !== data.cpus || draft.disk_gib !== data.disk_gib)));
   useEffect(() => {
     onDirtyChange?.(Boolean(dirty));
@@ -139,7 +147,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange }) {
       <div className="resource-actions">
         <span className="resource-mode">{draft.automatic ? tr("默认配置") : tr("自定义配置")}{dirty ? " " + tr("· 未保存") : ""}</span>
         <button className="text-button" type="button" disabled={busy || draft.automatic} onClick={reset}>{tr("恢复默认")}</button>
-        <button type="submit" disabled={busy || !dirty}>{starting ? tr("正在保存…") : tr("保存资源配置")}</button>
+        <button type="submit" disabled={busy || !dirty}>{saving ? tr("正在保存…") : tr("保存资源配置")}</button>
       </div>
       <p role={saved ? "status" : undefined} className="field-help resource-save-note">
         {saved ? tr("已保存，") : tr("保存后，")}{data.running ? tr("重启环境后生效。") : shrinkingDisk ? tr("点击下方按钮后生效。") : tr("下次启动环境时生效。")}

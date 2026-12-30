@@ -85,8 +85,57 @@ try {
     assert.ok(await close.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
     if (process.env.EDITOR_EVIDENCE) await page.screenshot({path:process.env.EDITOR_EVIDENCE+"-"+width+".png",animations:"disabled"});
   }
+  // The editor has neither a terminal breadcrumb nor, at this width, a sidebar.
+  const modifier=await page.evaluate(()=>/Mac/i.test(navigator.platform)?"Meta":"Control");
+  const menu=page.getByRole("menu",{name:"新建终端",exact:true});
+  await page.keyboard.press(modifier+"+Shift+Enter");
+  await menu.waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"hidden"});
+  assert.ok(await active("eta").evaluate(el=>el===document.activeElement));
+  assert.equal(state.terminals.length,0);
+  await activate(()=>page.keyboard.press(modifier+"+1"));
+  await selected("alpha");
+  await page.evaluate(()=>window.cageNativeAction("newTerminal"));
+  await menu.getByRole("menuitem",{name:"普通终端"}).click();
+  await page.locator(".terminal-chrome:visible").waitFor();
+  assert.deepEqual(state.terminals.map(tab=>tab.workspace),["/projects/alpha"]);
   assert.deepEqual(errors,[]);
-  console.log("PASS editor tabs: two distinct editors, keyboard and pointer activation, reuse, cancel and close, overflow at three widths");
+  console.log("PASS editor tabs: distinct editors, activation, reuse, cancel and close, overflow at three widths, new terminal in the active project");
 } finally {
   await browser.close();
+}
+
+// A grouped project can have multiple editors with the same project title.
+const members = ["/projects/client/src", "/projects/server/src", "/projects/新项目"];
+const grouped = await createWorkbench({
+  beforeNavigate: async (_page,state) => {
+    Object.assign(state.status, {
+      ready:true, vm_running:true, workspace:members[0], projects:members,
+      project_groups:[{ name:"设置", workspace:members[0], folders:members }],
+    });
+    state.settings.workspace = members[0];
+  },
+});
+try {
+  const {page,state,errors} = grouped;
+  const header = page.locator(".editor-header:visible");
+  for (const [index,path] of members.entries()) {
+    await page.locator(".sidebar-project-folders > button").nth(index).click();
+    await header.getByRole("button",{name:"恢复编辑器",exact:true}).waitFor();
+    assert.equal(state.tabs.find(tab => tab.id === state.active)?.workspace, path);
+  }
+  const tabs = header.getByRole("tab");
+  await tabs.nth(2).waitFor();
+  const names = ["client/src · 设置", "server/src · 设置", "新项目 · 设置"];
+  assert.deepEqual(await tabs.allTextContents(),names);
+  for (const [index,name] of names.entries()) {
+    await header.getByRole("tab",{name,exact:true}).click();
+    await header.getByRole("tab",{name,exact:true,selected:true}).waitFor();
+    assert.equal(state.tabs.find(tab => tab.id === state.active)?.workspace,members[index]);
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PASS editors in one project retain distinct, literal member labels");
+} finally {
+  await grouped.browser.close();
 }

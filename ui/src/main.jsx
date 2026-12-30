@@ -64,6 +64,7 @@ import { TERMINAL_LIMIT, endedTerminalTargets, liveTerminalCount, runningTermina
 import { InitializationGate } from "./initialization";
 import { EnvironmentStorage } from "./environment-storage";
 import { ProjectRecovery } from "./project-recovery";
+import { localizeProjectDetail } from "./project-messages.mjs";
 import { DesktopPanes, accountDisplayKey, useAccountDesktops, useRecentDisplays } from "./account-desktops";
 import {
   CLAUDE_DESKTOP_UPDATE_CONFIRM,
@@ -84,7 +85,7 @@ import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { LoginReturn } from "./login-return";
 import { TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
-import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
+import { BrowserDownloads, useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
 import { nativeChooserDesktops } from "./desktop-file-routing.mjs";
 import { AudioControls, MicrophoneIndicator, useAudioInput, useAudioOutput } from "./audio";
@@ -96,6 +97,7 @@ import {
   moveItem,
   splitTab,
   projectName,
+  editorProjectName,
   projectGroups,
   togglePinnedProject,
   readProjectAppearances,
@@ -115,15 +117,14 @@ import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
+import { useNotificationPreferences } from "./use-notification-preferences";
 import {
   createNotificationDeduplicator,
-  defaultNotificationPreferences,
   dispatchDesktopNotification,
-  normalizeNotificationPreferences,
 } from "./notifications.mjs";
 import { AppUpdateButton, AppUpdateDialog, useAppUpdates } from "./app-updates";
 import "./appearance.css";
-import { stopAndExit } from "./quit";
+import { quitStatusMessage, stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -133,6 +134,8 @@ function readStoredProjectAppearances(key) {
   try { return readProjectAppearances(key); }
   catch { return {}; }
 }
+
+const projectAppearanceOpen = () => Boolean(document.getElementById("project-appearance"));
 
 function App() {
   const tr = useTranslation();
@@ -423,6 +426,30 @@ function App() {
   useEffect(() => {
     setFloatingPluginViews([]);
   }, [clientConnectionId]);
+  // The toggle that initiated the change is unmounted. Move focus only
+  // for explicit sidebar actions, never on startup or into a hidden pane.
+  const sidebarFocusPending = useRef(false);
+  const toggleSidebar = (collapsed) => {
+    sidebarFocusPending.current = true;
+    setSidebarCollapsed(collapsed);
+  };
+  React.useLayoutEffect(() => {
+    if (!sidebarFocusPending.current) return;
+    sidebarFocusPending.current = false;
+    if (document.activeElement !== document.body) return;
+    const selector = sidebarCollapsed ? ".sidebar-expand" : ".workspace-sidebar .sidebar-brand";
+    const target = Array.from(document.querySelectorAll(selector))
+      .find(button => !button.closest("[inert]") && button.getClientRects().length);
+    target?.focus({ preventScroll: true });
+  }, [sidebarCollapsed]);
+  const dismissSidebarOverlay = (collapse = setSidebarCollapsed) => {
+    // Temporary dismissal must not overwrite the saved sidebar preference.
+    if (window.matchMedia("(max-width: 520px)").matches) collapse(true);
+  };
+  const showManagementPage = (page) => {
+    setManagementPage(page);
+    dismissSidebarOverlay();
+  };
   const openPluginView = (page) => {
     if (page.floating) {
       setFloatingPluginViews(current =>
@@ -430,16 +457,16 @@ function App() {
           ? current.filter(key => key !== page.key)
           : [...current, page.key],
       );
-      if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+      dismissSidebarOverlay();
       return;
     }
     if (currentClient.migration_pending && page.plugin === "environment-import") {
-      setManagementPage("ssh-migration");
+      showManagementPage("ssh-migration");
       return;
     }
     if (page.kind === "host-browser") setHostBrowserMounted(true);
-    setPluginView(page.key); setManagementPage("plugin-view");
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    setPluginView(page.key);
+    showManagementPage("plugin-view");
   };
   const focusFloatingPluginView = (key) => {
     setFloatingPluginViews(current => {
@@ -458,8 +485,8 @@ function App() {
       setManagementPage((current) => current === "plugins" ? "" : current);
       return;
     }
-    setPluginPage(page); setManagementPage("plugins");
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    setPluginPage(page);
+    showManagementPage("plugins");
   };
   const leavePlugins = () => {
     openPluginPage(null);
@@ -509,8 +536,14 @@ function App() {
     setDefaultDesktopStopped(true);
     setDefaultDesktopSignal((n) => n + 1);
   }, []);
+  const showDesktop = () => {
+    setManagementPage("");
+    setHome(false);
+    setDesktopOpen(true);
+    dismissSidebarOverlay();
+  };
   const accountDesktops = useAccountDesktops(
-    () => {setManagementPage(""); setHome(false); setDesktopOpen(true);},
+    showDesktop,
     () => {setDesktopOpen(false); setHome(true);},
     notify,
     (...args) => confirm(...args),
@@ -608,8 +641,8 @@ function App() {
   }, [audio.error]);
   const groups = useMemo(() => projectGroups(status), [status?.project_groups, status?.projects]);
   const projects = useMemo(() => groups.map(group => group.workspace), [groups]);
-  const selectedWorkspace = selectedProject || status?.workspace;
-  const workspace = groups.find(group => group.folders.includes(selectedWorkspace))?.workspace || selectedWorkspace;
+  const groupWorkspace = path => groups.find(group => group.folders.includes(path))?.workspace || path;
+  const workspace = groupWorkspace(selectedProject || status?.workspace);
   const contentWorkspace =
     terminal && !showHome ? current.workspace : workspace;
   const setupProxy = needsProxySetup(settings, status, proxy);
@@ -735,7 +768,7 @@ function App() {
     if (tab?.kind === "terminal") {
       setSelectedProject(tab.workspace);
       if (focusContent) {
-        if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+        dismissSidebarOverlay();
         // Release the tab on activation. Arrow navigation keeps its focus for F2.
         if (document.activeElement?.matches('[role="tab"]')) document.activeElement.blur();
         terminalControls.current.get(id)?.focus();
@@ -946,9 +979,7 @@ function App() {
       if (entry) return accountDesktops.act(entry, "start");
     }
     accountDesktops.clear();
-    setManagementPage("");
-    setHome(false);
-    setDesktopOpen(true);
+    showDesktop();
   };
   const openAccountDesktop = async (profile, existingOnly = false) => {
     if (!existingOnly) return accountDesktops.act({ id: profile.id }, "start", false, true);
@@ -1001,7 +1032,7 @@ function App() {
     }
     setTabs((list) => [...list.filter((t) => (!replacingScope || t.kind !== "terminal") &&
       t.id !== tab.id && (!tab.cli_session_id || t.cli_session_id !== tab.cli_session_id)), tab]);
-    if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+    dismissSidebarOverlay();
     setSelectedProject(result.workspace);
     setDesktopOpen(false);
     setHome(false);
@@ -1055,10 +1086,13 @@ function App() {
       sessionsChanged();
     } catch (error) { notify(error.message); }
   };
-  const newTerminalHere = (event) =>
-    newTerminal(contentWorkspace, event?.currentTarget?.tagName === "BUTTON"
-      ? menuAnchor(event) : { anchor: terminalTrigger.current });
-  const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
+  const newTerminalHere = () => {
+    const editor = browserVisible && current?.kind === "editor" && current.workspace;
+    newTerminal(editor ? groupWorkspace(editor) : contentWorkspace, {
+      anchor: terminalTrigger.current, surface: workspaceBox.current, returnFocus: document.activeElement,
+    });
+  };
+  const terminalMenuAt = (location) => terminalChoice && (terminalChoice.anchor?.dataset.terminalLocation ?? "workspace") === location && (
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
@@ -1071,7 +1105,7 @@ function App() {
     setTailnetLogin(null);
     const result = await action("/browser/editor", { workspace: path });
     if (result) {
-      if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
+      dismissSidebarOverlay();
       setManagementPage("");
       setDesktopOpen(false);
       setHome(false);
@@ -1131,16 +1165,21 @@ function App() {
     // The browser visibility effect restores the previous view for an empty
     // browser. Do not overwrite it when a close response follows its event.
     if (tab.kind !== "terminal" && !tabs.some(item => item.id !== tab.id && item.kind !== "terminal")) return;
+    // A terminal can be dismissed from the sidebar or after leaving its pane.
+    // Remember the next tab without navigating away from the current page.
+    const view = notificationViewRef.current;
+    const keepPage = tab.kind === "terminal" && (view.showHome || view.managementPage || view.desktopOpen ||
+      view.settingsOpen || view.dialog || projectAppearanceOpen());
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
-      await select(remaining);
+      if (!keepPage) await select(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
       const group = tab.kind === "terminal" ? openTerminals : browserTabs;
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
-      if (next) await select(next.id);
-      else setActive("");
+      if (next && !keepPage) await select(next.id);
+      else setActive(next?.id || "");
     }
   };
   // Closes only tabs whose process has ended. The host re-checks each one and
@@ -1459,7 +1498,8 @@ function App() {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
   useWorkbenchReady(Boolean(settings && status && !fatal && !connectionError));
-  const notificationPrefsRef = useRef(defaultNotificationPreferences);
+  const notificationPreferences = useNotificationPreferences();
+  const notificationPrefsRef = notificationPreferences.confirmed;
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
   const desktopUpdatePromptingRef = useRef(false);
@@ -1508,17 +1548,6 @@ function App() {
     tr,
   };
   useEffect(() => {
-    const controller = new AbortController();
-    api("/client/notifications", undefined, undefined, {}, { signal: controller.signal })
-      .then((value) => {
-        if (!controller.signal.aborted) {
-          notificationPrefsRef.current = normalizeNotificationPreferences(value);
-        }
-      })
-      .catch(() => {});
-    const onUpdated = (event) => {
-      notificationPrefsRef.current = normalizeNotificationPreferences(event.detail);
-    };
     const onClicked = (event) => {
       const detail = event.detail || {};
       if (!detail.terminal_id) return;
@@ -1534,11 +1563,8 @@ function App() {
       setHome(false);
       void state.select(tabId, true);
     };
-    window.addEventListener("cage-notification-preferences", onUpdated);
     window.addEventListener("cage-notification-click", onClicked);
     return () => {
-      controller.abort();
-      window.removeEventListener("cage-notification-preferences", onUpdated);
       window.removeEventListener("cage-notification-click", onClicked);
     };
   }, []);
@@ -1735,6 +1761,10 @@ function App() {
     return () => document.removeEventListener("cage-close-modal", close);
   }, [managementPage]);
   useEffect(() => {
+    // Home retains the previous tab for navigation, but Close Tab must not dismiss it.
+    const hasCurrentTab = Boolean(current && !showHome);
+    // The sidebar mounts its own project appearance dialog without re-rendering App.
+    const projectDialogOpen = () => Boolean(projectDialog || projectAppearanceOpen());
     const key = (event) => {
       // Workbench shortcuts can stop the event before remote input sees it.
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -1746,6 +1776,7 @@ function App() {
       // the document. Use the same terminal shortcuts as the pane header.
       const inTerminal = Boolean(targetEl?.closest(".terminal-lane, .split-terminal-tabs") ||
         (targetEl === document.body && switchingTerminals));
+      const hasProjectDialog = projectDialogOpen();
       const intent = resolveWorkbenchShortcut(event, {
         isMac,
         inEnvironmentDialog: Boolean(document.querySelector("[data-environment-dialog]")),
@@ -1757,15 +1788,15 @@ function App() {
           transfer ||
           details ||
           safetyOpen ||
-          projectDialog ||
+          hasProjectDialog ||
           terminalChoice ||
           rename,
         ),
         inDesktopPane,
         inTerminal,
-        hasProjectDialog: Boolean(projectDialog),
+        hasProjectDialog,
         hasRename: Boolean(rename),
-        hasCurrentTab: Boolean(current),
+        hasCurrentTab,
         desktopOpen,
         switchTabCount: switchTabs.length,
       });
@@ -1833,7 +1864,7 @@ function App() {
         dialog ||
         details ||
         safetyOpen ||
-        projectDialog ||
+        projectDialogOpen() ||
         terminalChoice ||
         rename
       );
@@ -1858,8 +1889,9 @@ function App() {
         if (command === "closeTab") document.dispatchEvent(new Event("cage-close-modal"));
         return;
       }
+      const hasProjectDialog = projectDialogOpen();
       if (command === "settings") {
-        if (!projectDialog && !rename && !dialog) openSettings();
+        if (!hasProjectDialog && !rename && !dialog) openSettings();
         return;
       }
       if (hostBrowserOpen && ["newTab", "closeTab"].includes(command) &&
@@ -1876,14 +1908,14 @@ function App() {
           !settingsOpen &&
           !managementPage &&
           !dialog &&
-          !projectDialog &&
+          !hasProjectDialog &&
           !rename
         )
           setProjectDialog({ path: "" });
         return;
       }
       if (
-        (settingsOpen || managementPage || dialog || projectDialog || terminalChoice || rename) &&
+        (settingsOpen || managementPage || dialog || hasProjectDialog || terminalChoice || rename) &&
         ["newTab", "newTerminal"].includes(command)
       )
         return;
@@ -1903,7 +1935,7 @@ function App() {
           transfer ||
           details ||
           safetyOpen ||
-          projectDialog ||
+          hasProjectDialog ||
           terminalChoice ||
           rename
         )
@@ -1913,7 +1945,7 @@ function App() {
           if (accountDesktops.canHide) accountDesktops.hidePane(activeDesktopID);
           else setDesktopOpen(false);
         }
-        else if (current) await closeTab(current);
+        else if (hasCurrentTab) await closeTab(current);
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
@@ -1980,7 +2012,7 @@ function App() {
     accountDesktops.canHide,
     terminalChoice,
   ]);
-  const project = tr(projectName(contentWorkspace, groups, tr("新项目")));
+  const project = projectName(contentWorkspace, groups, tr);
   const tabLayoutKey = status?.environment_identity_directory || status?.environment_directory || status?.workspace;
   const metadata = { ...(savedTabs[tabLayoutKey] || {}), ...(privateTabMetadata[tabLayoutKey] || {}) };
   for (const tab of tabs) {
@@ -2099,7 +2131,7 @@ function App() {
     resolve(value === true && activeDialog.check ? { checked: Boolean(activeDialog.checked) } : value);
   };
   const sidebarButton = side => sidebarCollapsed && side !== "right" &&
-    <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, setSidebarCollapsed)} />;
+    <ExpandSidebar onClick={() => persist("cage-sidebar-collapsed", false, toggleSidebar)} />;
   const expandButton = tab => (split || visibleTerminalTree) && tab && <ExpandPane onClick={() => {
     if (visibleTerminalTree) setTerminalGroups(previous => previous.filter(tree => !containsPane(tree, tab.id)));
     setLayout({ active: tab.id });
@@ -2111,7 +2143,7 @@ function App() {
   const terminalAccountRequest = (path, options) => api("/cli" + path, options.body);
   const terminalStrip = id => openTerminals.length > 1 && <PaneTabs tabs={openTerminals} active={id}
     label={tr("终端")} onSelect={select} onReorder={reorderTerminal} title={item => {
-      const name = tr(projectName(item.workspace, groups));
+      const name = projectName(item.workspace, groups, tr);
       return name + " · " + tabName(item, metadata, name, tr);
     }} />;
   const terminalHeader = (tab, firstSplitPane) => {
@@ -2137,7 +2169,7 @@ function App() {
         }}
       />
     ) : null;
-    return <TerminalHeader tab={tab} tabs={tab && !firstSplitPane && terminalStrip(tab.id)} project={tr(projectName(path, groups, tr("新项目")))} metadata={metadata}
+    return <TerminalHeader tab={tab} tabs={tab && !firstSplitPane && terminalStrip(tab.id)} project={projectName(path, groups, tr)} metadata={metadata}
       contentWorkspace={path} terminalDetail={detail} terminalDetailHint={tab?.claude_account_source === "default"
         ? "此终端按启动时的普通终端登录标记。若普通终端已换号，请重新打开工作会话确认身份。" : detail}
       accountControl={accountControl}
@@ -2184,7 +2216,7 @@ function App() {
     <LoginReturn key={tab.id + ":" + tab.document} tab={tab} windows={loginWindows}
       tabs={browserTabs} select={select} focus={entry => accountDesktops.act(entry, "focus")} />
     {tab.kind === "editor" && <PaneTabs tabs={editorTabs} active={tab.id} label={tr("文件编辑器")}
-      title={item => metadata[item.id]?.title || tr(projectName(item.workspace, groups))} onSelect={select} />}
+      title={item => metadata[item.id]?.title || editorProjectName(item.workspace, groups, tr)} onSelect={select} />}
     {tab.kind === "editor" && <button className="editor-action" title={tr("恢复编辑器")} aria-label={tr("恢复编辑器")}
       disabled={recoveringEditor} onClick={() => recoverEditor(tab)}>
       <RefreshCw size={15} aria-hidden="true"/><span>{tr("恢复编辑器")}</span>
@@ -2203,6 +2235,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
+          confirmation
           title={dialogTitle(dialog, claudeProfiles.hideNames)}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
@@ -2238,6 +2271,7 @@ function App() {
       )}
       {quitting && (
         <Modal
+          confirmation
           title={quitting.error ? tr("未能完成退出") : tr("正在停止环境")}
           onClose={cancelAutomaticExit}
           footer={
@@ -2258,12 +2292,7 @@ function App() {
             className="modal-body"
             role={quitting.error ? "alert" : "status"}
           >
-            <p>
-              {quitting.error ||
-                (connectionError
-                  ? tr("正在恢复工作台连接，恢复后会继续确认停止结果。")
-                  : tr("停止完成后 Cage 会自动退出。取消自动退出只保留窗口，环境仍会停止。"))}
-            </p>
+            <p>{quitStatusMessage(quitting, connectionError, tr)}</p>
             {!quitting.error && (
               <p>
                 <LoaderCircle size={16} className="spin" />{" "}
@@ -2373,7 +2402,7 @@ function App() {
         {!sidebarCollapsed && (
           <>
           <WorkspaceSidebar
-            onClaudeAccounts={() => setManagementPage("claude-accounts")}
+            onClaudeAccounts={() => showManagementPage("claude-accounts")}
             claudeAccountsOpen={managementPage === "claude-accounts"}
             tailscaleOpen={managementPage === "tailscale"}
             plugins={pluginsAvailable ? { model: hostPlugins, open: pluginSidebar, page: managementPage === "plugins" ? pluginPage : null,
@@ -2381,6 +2410,7 @@ function App() {
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
               desktopRunning: pluginDesktopRunning, onDesktopStop: stopPluginDesktopApp } : null}
+            downloadAction={<BrowserDownloads key={clientConnectionId} downloads={downloads} ready={status.ready} onStatus={notify} />}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}
@@ -2411,7 +2441,12 @@ function App() {
             running={running}
             runtimeLabel={runtimeLabel}
             network={network}
-            onHome={() => { setManagementPage(""); setDesktopOpen(false); setHome(true); }}
+            onHome={() => {
+              setManagementPage("");
+              setDesktopOpen(false);
+              setHome(true);
+              dismissSidebarOverlay(toggleSidebar);
+            }}
             onOpenProject={(path = "") => setProjectDialog({ path })}
             onSelect={select}
             onClose={closeTab}
@@ -2435,10 +2470,7 @@ function App() {
             onNewTerminal={newTerminal}
             terminalMenuAt={terminalMenuAt}
             onBrowser={openBrowser}
-            onTailscale={() => {
-              setManagementPage("tailscale");
-              if (window.matchMedia("(max-width: 520px)").matches) setSidebarCollapsed(true);
-            }}
+            onTailscale={() => showManagementPage("tailscale")}
             desktopOpen={!managementPage && desktopOpen}
             onClaudeWeb={() => openBrowserPage("https://claude.ai/")}
             defaultDesktopRunning={defaultDesktopRunning}
@@ -2453,7 +2485,7 @@ function App() {
             onAccountStatus={notify}
             onSafety={() => setSafetyOpen(true)}
             onCollapse={() =>
-              persist("cage-sidebar-collapsed", true, setSidebarCollapsed)
+              persist("cage-sidebar-collapsed", true, toggleSidebar)
             }
           />
           <div
@@ -2561,6 +2593,7 @@ function App() {
           )}
           <main className={`workspace ${split || visibleTerminalTree ? "workspace-split" : ""}`} ref={workspaceBox} hidden={Boolean(managementPage)}
             style={{ "--split-left": `${100 * (dualBrowser && nativeSplit?.fraction || 0.5)}%` }}>
+            {terminalMenuAt("workspace")}
             {dropTarget && <div aria-hidden="true" className={`split-drop split-${dropTarget.side}`} style={dropTarget.style}>
               {dropTarget.pane
                 ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[dropTarget.side]
@@ -2806,9 +2839,9 @@ function App() {
                         <ul className="project-connection-errors">
                           {status.project_errors.map(({ path, message, recovery }) => (
                             <li key={path}>
-                              <strong>{tr(projectName(path, groups))}</strong>
+                              <strong>{projectName(path, groups, tr)}</strong>
                               <span className="project-error-path">{path}</span>
-                              <p>{tr(message)}</p>
+                              <p>{localizeProjectDetail(message, tr) ?? tr(message)}</p>
                               <ProjectRecovery recovery={recovery} disabled={!status.ready || busy}
                                 onRetry={() => setProjectDialog({ path })} onSettings={() => openSettings("project")} />
                             </li>
@@ -2969,6 +3002,7 @@ function App() {
       <BrowserUploads requests={status.ready ? browser.uploads : []} onStatus={notify} />
       {settingsOpen && (
         <SettingsPanel
+          notificationPreferences={notificationPreferences}
           current={settings}
           status={status}
           workspace={workspace}

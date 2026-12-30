@@ -154,7 +154,9 @@ export const RemoteView = forwardRef(function RemoteView(
           );
           const preparePaste = () => {
             const id = current.current.tabId;
+            // A browser paste binds the editor terminal focused at the gesture.
             return prepareClipboardPaste(desktop ? "desktop" : "browser", id, {
+              terminal: !desktop,
               valid: () => !disposed && current.current.visible && current.current.tabId === id,
             });
           };

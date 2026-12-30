@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import logo from "./logo.png";
 import claudeLogo from "./claude-logo.svg";
-import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, tabName, projectAppearance, projectName } from "./workspace-state.mjs";
+import { dropAfter, isClientProjectPath, moveItem, orderedProjects as sortProjects, tabName, projectAppearance, projectFolderName, projectName } from "./workspace-state.mjs";
 import { ProjectAppearanceDialog, ProjectIcon } from "./project-appearance";
 import { restoreReorderFocus, WorkspaceTabs } from "./workspace-tabs";
 import { detachedHostTerminals, SESSION_PREVIEW_LIMIT, endedTerminalTargets, previewSessionRows, projectSessionRows, runningTerminalTargets, sessionKey, groupProjectSessions } from "./session-order.mjs";
@@ -280,6 +280,7 @@ export function WorkspaceSidebar({
   onAccountStatus,
   onSafety,
   onCollapse,
+  downloadAction,
   updateAction,
 }) {
   const tr = useTranslation();
@@ -390,6 +391,7 @@ export function WorkspaceSidebar({
           <img className="brand-logo" src={logo} alt="" />
           <span>Cage</span>
         </button>
+        {downloadAction}
         <button
           className="icon-button"
           onClick={onCollapse}
@@ -519,7 +521,7 @@ export function WorkspaceSidebar({
         )}
         {orderedProjects.map((path, index) => {
           const { folders, tabs: projectTabs, sessions: history } = catalog.byProject.get(path);
-          const project = projectName(path, projectGroups);
+          const project = projectName(path, projectGroups, tr);
           const pinned = pinnedSet.has(path);
           const appearance = projectAppearance(projectAppearances, path);
           const rows = projectSessionRows(projectTabs, history, saved, saved.sessionOrder?.[path], sessionBaseline.current);
@@ -637,7 +639,13 @@ export function WorkspaceSidebar({
               </div>
               {terminalMenuAt(path)}
               {expanded && folders.length > 1 && <div className="sidebar-project-folders" aria-label={tr("{0} 的文件夹", (project))}>
-                {folders.map((folder, index) => <button key={folder} title={folder} disabled={!ready || busy} onClick={() => onEditor(folder)} aria-label={tr("打开文件夹 {0} 的编辑器", (projectName(folder)))}><Folder size={13} /><span>{projectName(folder)}</span>{index === 0 && <small>{tr("默认")}</small>}</button>)}
+                {folders.map((folder, index) => {
+                  const name = projectFolderName(folder, folders, tr);
+                  return <button key={folder} title={folder} disabled={!ready || busy} onClick={() => onEditor(folder)}
+                    aria-label={tr("打开文件夹 {0} 的编辑器", name)}>
+                    <Folder size={13} /><span>{name}</span>{index === 0 && <small>{tr("默认")}</small>}
+                  </button>;
+                })}
               </div>}
               <div
                 className={`project-children ${expanded ? "expanded" : ""}`}
@@ -739,7 +747,7 @@ export function WorkspaceSidebar({
   const activeProjectMenu = projectMenu && projects.includes(projectMenu.path) ? (
     <ProjectActionMenu
       menu={projectMenu}
-      project={projectName(projectMenu.path, projectGroups)}
+      project={projectName(projectMenu.path, projectGroups, tr)}
       pinned={pinnedSet.has(projectMenu.path)}
       clientShare={isClientProjectPath(projectMenu.path)}
       ready={ready}
@@ -761,7 +769,7 @@ export function WorkspaceSidebar({
         <ProjectAppearanceDialog
           key={appearanceFor}
           path={appearanceFor}
-          project={projectName(appearanceFor, projectGroups)}
+          project={projectName(appearanceFor, projectGroups, tr)}
           saved={projectAppearances}
           onClose={closeAppearance}
           onSave={value => {
