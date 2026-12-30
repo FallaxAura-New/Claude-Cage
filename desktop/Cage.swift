@@ -177,8 +177,8 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = error is CageUpdateBusy ? "Cage 更新进行中" : "无法打开 Cage 工作台"
-            alert.informativeText = error.localizedDescription
+            alert.messageText = error is CageUpdateBusy ? CageLanguage.text("Cage 更新进行中") : CageLanguage.text("无法打开 Cage 工作台")
+            alert.informativeText = CageLanguage.text(error.localizedDescription)
             alert.runModal()
             return
         }
