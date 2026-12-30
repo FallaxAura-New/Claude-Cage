@@ -684,18 +684,33 @@ export function installRemoteInput(
     flushText();
     if (sharedClipboard()) {
       const id = getTargetId();
+      // Different xterms in one editor can share both tab ID and caret context.
+      // Bind once at the gesture, before either the input queue or clipboard sync.
+      const prepared = !claudeDesktop && preparePaste?.();
       say("正在粘贴…");
       return transport.runKeyAction(async sendKey => {
         const before = await caretRect?.();
-        await syncClipboard();
+        const synced = await syncClipboard();
         const after = await caretRect?.();
         if (disposed || !isActive() || id !== getTargetId() ||
             (before?.available && (!after?.available || before.context !== after.context))) {
           throw new Error("粘贴位置已切换，请回到原输入位置重试");
         }
+        // A terminal that cannot read the guest clipboard takes the synced
+        // image as a saved file path (#1834). A confirmed terminal that loses
+        // its view throws here; every other field pastes the synced copy.
+        if (typeof synced?.png === "string" && prepared) {
+          if (await prepared.terminal()) {
+            await prepared.send({ png: synced.png });
+            say("图片已保存到 Cage，路径已插入终端");
+            return;
+          }
+          if (disposed || !isActive() || id !== getTargetId()) throw new Error("粘贴位置已切换，请回到原输入位置重试");
+        }
         for (const key of shortcutKeys("v", shift)) await sendKey(...key);
         say("已粘贴");
-      }).catch(error => say(error.message || "剪贴板尚未同步，请重新复制后重试"));
+      }).catch(error => say(error.message || "剪贴板尚未同步，请重新复制后重试"))
+        .finally(() => { if (prepared) prepared.dispose(); });
     }
     const preparation = preparePaste?.();
     return receive(readClipboardContent(), preparation);
