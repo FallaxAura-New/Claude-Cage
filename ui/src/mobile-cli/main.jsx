@@ -28,6 +28,7 @@ const labels = {
 };
 const nativePhone = navigator.userAgent.includes("CageMobile/1");
 const phoneWorkspace = nativePhone || location.pathname === "/";
+const mobilePromptLimit = 32 * 1024; // UTF-8 bytes, matching internal/workbench/mobile_cli_store.go.
 const tabletMedia = "(min-width: 768px) and (min-height: 540px)";
 const matchesTabletWorkspace = () => phoneWorkspace && typeof matchMedia === "function" && matchMedia(tabletMedia).matches;
 const dateFormat = new Intl.DateTimeFormat(mobileLocale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -465,6 +466,13 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
   const follow = useRef(true);
   const last = session?.turns?.at(-1);
   const running = active(last?.status);
+  const text = draft.trim();
+  const tooLong = useMemo(() => {
+    // Each UTF-16 code unit needs at most three UTF-8 bytes.
+    if (text.length * 3 <= mobilePromptLimit) return false;
+    return text.length > mobilePromptLimit || new TextEncoder().encode(text).length > mobilePromptLimit;
+  }, [text]);
+  const canSubmit = text && !tooLong && ready && session && !session.single_turn && !session.paused && session.can_send !== false;
   const persistDraftState = useCallback((nextText, nextPending, nextQueue, nextPaused, nextWaitingTurnId) => {
     const queueList = nextQueue || [];
     const paused = Boolean(nextPaused && queueList.length > 0);
@@ -760,8 +768,7 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
   }, [visible, ready, session, running, busy, confirming, uncertain, readProgress, readError, waitingSync, queue, queuePaused, dispatchMessage, persistDraftState]);
   const send = async (event) => {
     event?.preventDefault();
-    const text = draft.trim();
-    if (!text || !ready || !session || session.single_turn || session.paused || session.can_send === false) return;
+    if (!canSubmit) return;
     const item = { request_id: crypto.randomUUID(), text };
     draftRef.current = "";
     setDraft("");
@@ -904,6 +911,7 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
       {!ready && <p className="note">{mobileText("请在电脑上启动 Cage 环境。")}</p>}
       {session?.paused && <PausedSession id={id} request={request} disabled={!ready || busy}
         onContinued={snapshot => accept(snapshot, session.generation)} />}
+      {tooLong && <Notice>{mobileText("消息不能超过 32 KiB，请缩短后发送。")}</Notice>}
       <div className="composer-field" onClick={event => {
         if (event.target === event.currentTarget) composerInput.current?.focus();
       }}>
@@ -916,8 +924,8 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
           }} onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); }
           }} />
-        {running && !session?.paused && <button type="button" className={draft.trim() ? "composer-action secondary" : "composer-action"} aria-label={last.status === "stopping" ? mobileText("正在停止") : mobileText("停止运行")} title={last.status === "stopping" ? mobileText("正在停止") : mobileText("停止运行")} disabled={busy || last.status !== "running"} onClick={stop}><Square size={17} /></button>}
-        {(!running || draft.trim()) && <button type="submit" className="composer-action" aria-label={willQueue ? mobileText("加入待发队列") : mobileText("发送")} title={willQueue ? mobileText("加入待发队列") : mobileText("发送")} disabled={!ready || !session || session.single_turn || session.paused || session.can_send === false || !draft.trim()}><ArrowUp size={21} /></button>}
+        {running && !session?.paused && <button type="button" className={text ? "composer-action secondary" : "composer-action"} aria-label={last.status === "stopping" ? mobileText("正在停止") : mobileText("停止运行")} title={last.status === "stopping" ? mobileText("正在停止") : mobileText("停止运行")} disabled={busy || last.status !== "running"} onClick={stop}><Square size={17} /></button>}
+        {(!running || text) && <button type="submit" className="composer-action" aria-label={willQueue ? mobileText("加入待发队列") : mobileText("发送")} title={willQueue ? mobileText("加入待发队列") : mobileText("发送")} disabled={!canSubmit}><ArrowUp size={21} /></button>}
       </div>
     </form>
   </>;
