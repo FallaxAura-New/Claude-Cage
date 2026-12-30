@@ -42,6 +42,11 @@ type Policy struct {
 	resolved map[netip.Addr]time.Time
 }
 
+// HasFileRules reports whether the network file contains any allow or domain rules.
+func (p *Policy) HasFileRules() bool {
+	return len(p.Allow) > 0 || len(p.Domains) > 0
+}
+
 // Rule is an allow line: a network, and a port or 0 for every one.
 type Rule struct {
 	Net  netip.Prefix

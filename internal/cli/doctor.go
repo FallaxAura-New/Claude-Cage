@@ -191,9 +191,13 @@ func (e *app) doctorCmd(ctx context.Context, args []string) int {
 	switch pol, err := netguard.Load(string(e.state)); {
 	case err != nil:
 		d.line("fail", err.Error(), "No VM starts until it is fixed.")
+	case isCageMode():
+		if pol.HasFileRules() {
+			d.line("warn", managedNetworkWarning)
+		}
 	case pol.Open:
 		d.line("warn", "network isolation off (AGENT_VM_UNSAFE_OPEN_NETWORK=1): the VMs reach this machine and its networks")
-	case len(pol.Allow) > 0 || len(pol.Domains) > 0:
+	case pol.HasFileRules():
 		d.line("info", netguard.FileName+": present")
 	}
 

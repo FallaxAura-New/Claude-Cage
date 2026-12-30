@@ -21,8 +21,10 @@ import (
 
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/cagecmd"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/netguard"
 	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 )
 
@@ -614,6 +616,16 @@ func (messages cliMessages) run(ctx context.Context, config, action string, args
 	}
 	if action == "start" {
 		fmt.Fprintln(out, messages.text("Cage 后台服务和本机环境已就绪。"))
+		// vm-start writes to the job log and is skipped entirely on reuse.
+		if os.Getenv("AGENT_VM_QUIET") != "1" && !containerenv.Configured(profile) {
+			stateDir := storagepath.Anchor(profile)
+			// Opening a FIFO for this optional warning would wait for a writer.
+			if info, err := os.Stat(filepath.Join(stateDir, netguard.FileName)); err == nil && info.Mode().IsRegular() {
+				if pol, err := netguard.Load(stateDir); err == nil && pol.HasFileRules() {
+					fmt.Fprintln(errOut, messages.text("Cage 托管虚拟机会忽略 state/network 中的规则，重启后也不会生效。"))
+				}
+			}
+		}
 		if status.NetworkOpen != nil && !*status.NetworkOpen {
 			fmt.Fprintln(errOut, messages.text("本机环境可用，外网尚未放行。请在工作台查看联网检查。"))
 		}
