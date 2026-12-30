@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -65,7 +64,7 @@ func (s *Server) browserPreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next.BrowserEngine = input.Engine
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err := s.savePreferences(next); err != nil {
 		requestError(w, errors.New("保存浏览器设置失败，请重试"))
 		return
 	}
@@ -110,7 +109,7 @@ func (s *Server) saveBrowserHome(w http.ResponseWriter, r *http.Request, value s
 	}
 	next := previous
 	next.BrowserHomeURL = home
-	if err = writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err = s.savePreferences(next); err != nil {
 		if ready {
 			_ = s.setBrowserHome(r.Context(), token, browserHomeURL(previous))
 		}

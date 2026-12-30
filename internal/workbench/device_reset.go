@@ -884,6 +884,13 @@ func (s *Server) executeRebuildDeviceReset(customOpts guestprofile.Options, irre
 	}
 
 	inRecovery := s.storageRecoveryStatus().Required
+	if inRecovery {
+		// Rebuild is also admitted during recovery. Check before stopping
+		// the old VM or moving its storage journal aside.
+		if err := s.loadWorkbenchPreferences(); err != nil {
+			return s.failStorageRecovery(err)
+		}
+	}
 	if !inRecovery || s.vmRunning() {
 		s.setMessage("正在停止当前环境…")
 		if err := s.hookStopEnv(); err != nil {

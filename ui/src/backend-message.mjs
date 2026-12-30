@@ -845,6 +845,8 @@ export const backendMessageKeys = [
   "连接已断开或切换，请重新连接后重试",
   "连接已切换，未断开其他连接",
   "无法确定本机用户目录",
+  "无法读取 workbench.json。请检查文件权限后重试。",
+  "workbench.json 格式无效。请修复文件或从备份恢复后重试。",
   "SSH 配置必须是不超过 1 MiB 的普通文件",
   "SSH 配置过大或不是有效的 UTF-8 文本",
   "SSH 配置引号未闭合",

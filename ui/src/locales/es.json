@@ -1227,6 +1227,8 @@
   "无法读取 Claude 账号列表": "No se puede leer la lista de cuentas de Claude",
   "无法读取头像图片": "No se puede leer la imagen de avatar",
   "无法读取或写入所选存储目录，请在当前页面选择有权限的本地文件夹后重试，已有数据已保留": "No se puede leer ni escribir en el directorio de almacenamiento seleccionado; elija en esta página una carpeta local con los permisos necesarios y vuelva a intentarlo. Los datos existentes se han conservado",
+  "无法读取 workbench.json。请检查文件权限后重试。": "No se pudo leer workbench.json. Revisa los permisos del archivo y vuelve a intentarlo.",
+  "workbench.json 格式无效。请修复文件或从备份恢复后重试。": "El formato de workbench.json no es válido. Corrige el archivo o restáuralo desde una copia de seguridad y vuelve a intentarlo.",
   "无法读取本地账户，请检查配置目录": "No se puede leer la cuenta local; revise el directorio de configuración",
   "无法读取环境目录": "No se puede leer el directorio del entorno",
   "无法读取项目列表，请检查项目配置": "No se puede leer la lista de proyectos; revise la configuración de proyectos",

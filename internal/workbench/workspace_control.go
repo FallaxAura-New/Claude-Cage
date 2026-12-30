@@ -367,7 +367,7 @@ func (b *workspaceControlBridge) handlePreferences(w http.ResponseWriter, r *htt
 	}
 	s.mu.Unlock()
 
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err := s.savePreferences(next); err != nil {
 		http.Error(w, "failed to save preferences", http.StatusInternalServerError)
 		return
 	}

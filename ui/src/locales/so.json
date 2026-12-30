@@ -1226,6 +1226,8 @@
   "无法读取 Claude 账号列表": "Liiska akoonnada Claude lama akhrin karo",
   "无法读取头像图片": "Sawirka avatar-ka lama akhrin karo",
   "无法读取或写入所选存储目录，请在当前页面选择有权限的本地文件夹后重试，已有数据已保留": "Hagaha kaydinta ee la doortay lama akhrin karo ama wax laguma qori karo. Fadlan boggan ka dooro gal maxalli ah oo leh oggolaansho kadibna isku day mar kale; xogta jirta waa la hayaa",
+  "无法读取 workbench.json。请检查文件权限后重试。": "Lama akhrin karo workbench.json. Hubi oggolaanshaha faylka oo mar kale isku day.",
+  "workbench.json 格式无效。请修复文件或从备份恢复后重试。": "Qaabka faylka workbench.json waa khalad. Sax faylka ama ka soo celi nuqulka kaydka ah, ka dibna mar kale isku day.",
   "无法读取本地账户，请检查配置目录": "Akoonka maxalliga ah lama akhrin karo, fadlan hubi hagaha habaynta",
   "无法读取环境目录": "Hagaha deegaanka lama akhrin karo",
   "无法读取项目列表，请检查项目配置": "Liiska mashaariicda lama akhrin karo, fadlan hubi habaynta mashruuca",
