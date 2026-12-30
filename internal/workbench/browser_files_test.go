@@ -234,6 +234,62 @@ func TestSavedDownloadLocationSurvivesDefaultSnapshot(t *testing.T) {
 	}
 }
 
+func TestInvalidDownloadReceiptCannotRedirectOrReplaceSaveAs(t *testing.T) {
+	s := testServer(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := filepath.Join(dir, "edited-\uFFFD-📦.txt")
+	if err := os.WriteFile(chosen, []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	record := desktopclient.SavedDownload{ID: testBrowserFileID, Name: filepath.Base(chosen), Path: chosen}
+	if err := desktopclient.RememberDownload(s.profile, record, false); err != nil {
+		t.Fatal(err)
+	}
+	path := desktopclient.SavedDownloadPath(s.profile, record.ID)
+	valid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := "/api/browser/files/downloads/" + record.ID + "/content"
+	original := desktopclient.BrowserDownloadInfo{
+		ID: record.ID, Name: "original.txt", State: "saved",
+		Path: guestPath(filepath.Join(s.environmentDir(), "Downloads", "original.txt")),
+	}
+	snapshot, _ := json.Marshal(map[string]any{"tabs": []any{}, "downloads": []desktopclient.BrowserDownloadInfo{original}})
+	for name, damaged := range map[string][]byte{
+		"invalid UTF-8":  bytes.ReplaceAll(valid, []byte("�"), []byte{0xff}),
+		"lone surrogate": bytes.ReplaceAll(valid, []byte("�"), []byte(`\ud800`)),
+		"trailing data":  append(bytes.Clone(valid), 'x'),
+		"truncated":      valid[:len(valid)/2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, damaged, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if w := request(s, "GET", route, "", "", true); w.Code != http.StatusConflict {
+				t.Errorf("corrupt receipt served a real file: %d %q", w.Code, w.Body.String())
+			}
+			if _, err := s.browserStateForHost(snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, damaged) {
+				t.Fatal("background refresh replaced the unreadable receipt", err)
+			}
+		})
+	}
+	// The same path can also use a valid escaped surrogate pair.
+	restored := bytes.ReplaceAll(valid, []byte("📦"), []byte("\\ud83d\\udce6"))
+	if err := os.WriteFile(path, restored, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(s, "GET", route, "", "", true); w.Code != http.StatusOK || w.Body.String() != "edited" {
+		t.Fatal("restored path containing a valid replacement character was lost", w.Code)
+	}
+}
+
 func TestCompletedDownloadsRemainAvailableAfterVMStops(t *testing.T) {
 	s := testServer(t)
 	directory, err := filepath.EvalSymlinks(t.TempDir())
