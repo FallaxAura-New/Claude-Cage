@@ -618,8 +618,12 @@ func (messages cliMessages) run(ctx context.Context, config, action string, args
 		fmt.Fprintln(out, messages.text("Cage 后台服务和本机环境已就绪。"))
 		// vm-start writes to the job log and is skipped entirely on reuse.
 		if os.Getenv("AGENT_VM_QUIET") != "1" && !containerenv.Configured(profile) {
-			if pol, err := netguard.Load(storagepath.Anchor(profile)); err == nil && pol.HasFileRules() {
-				fmt.Fprintln(errOut, messages.text("Cage 托管虚拟机会忽略 state/network 中的规则，重启后也不会生效。"))
+			stateDir := storagepath.Anchor(profile)
+			// Opening a FIFO for this optional warning would wait for a writer.
+			if info, err := os.Stat(filepath.Join(stateDir, netguard.FileName)); err == nil && info.Mode().IsRegular() {
+				if pol, err := netguard.Load(stateDir); err == nil && pol.HasFileRules() {
+					fmt.Fprintln(errOut, messages.text("Cage 托管虚拟机会忽略 state/network 中的规则，重启后也不会生效。"))
+				}
 			}
 		}
 		if status.NetworkOpen != nil && !*status.NetworkOpen {

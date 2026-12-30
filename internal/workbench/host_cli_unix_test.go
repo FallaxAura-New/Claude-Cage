@@ -96,6 +96,23 @@ func TestHostCLIProtocolRunsNativeArgvAndPipes(t *testing.T) {
 	}
 }
 
+func TestHostCLIStartSkipsNetworkFIFO(t *testing.T) {
+	s := agentTestController(t)
+	setHostCLILanguage(t, s, "zh-CN")
+	t.Setenv("AGENT_VM_QUIET", "")
+	markTestVMRunning(t, s)
+	s.ready = true
+	// On reuse, start must return the offline status without waiting for a writer.
+	if err := syscall.Mkfifo(filepath.Join(s.profile, "state", "network"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr, err := runHostCLIForTest(t, s, "start")
+	if code != 0 || err != nil || !strings.Contains(out, "已就绪") ||
+		!strings.Contains(stderr, "外网尚未放行") || strings.Contains(stderr, "state/network") {
+		t.Fatalf("start: code=%d stdout=%q stderr=%q err=%v", code, out, stderr, err)
+	}
+}
+
 func TestHostCLIMatchesNativeProfileDirectoryAlias(t *testing.T) {
 	dir := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "profile-alias")
