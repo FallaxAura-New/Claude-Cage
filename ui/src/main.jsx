@@ -2219,6 +2219,7 @@ function App() {
       <AppUpdateDialog updates={appUpdates} onStatus={setStatus} />
       {dialog && (
         <Modal
+          confirmation
           title={dialogTitle(dialog, claudeProfiles.hideNames)}
           anchor={dialog.anchor}
           onClose={dialog.pending ? undefined : () => finishDialog(false)}
@@ -2254,6 +2255,7 @@ function App() {
       )}
       {quitting && (
         <Modal
+          confirmation
           title={quitting.error ? tr("未能完成退出") : tr("正在停止环境")}
           onClose={cancelAutomaticExit}
           footer={

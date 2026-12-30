@@ -149,7 +149,7 @@ export function AppUpdateDialog({ updates, onStatus }) {
     <button className="primary" disabled={stopping} onClick={install}>
       {stopping ? tr("正在停止环境…") : error ? tr("重试停止并安装") : tr("保存并停止环境后安装")}
     </button>
-  </>}>
+  </>} confirmation>
     <div className="modal-body">
       <p>{tr("更新已下载并验证。请先保存文件，点击下方按钮停止环境后安装并重启 Cage。当前终端任务会结束，项目、账户和登录状态会保留。")}</p>
       {state.officialUpgrade && <p>{tr("当前运行的是本地未签名构建。继续安装将切换为官方签名发行版，本地源码改动不会保留；配置、账户、项目和虚拟机磁盘会保留，后续将持续接收官方自动更新。")}</p>}
