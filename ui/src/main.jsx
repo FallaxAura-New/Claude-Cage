@@ -123,7 +123,7 @@ import {
 } from "./notifications.mjs";
 import { AppUpdateButton, AppUpdateDialog, useAppUpdates } from "./app-updates";
 import "./appearance.css";
-import { stopAndExit } from "./quit";
+import { quitStatusMessage, stopAndExit } from "./quit";
 import { useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -2258,12 +2258,7 @@ function App() {
             className="modal-body"
             role={quitting.error ? "alert" : "status"}
           >
-            <p>
-              {quitting.error ||
-                (connectionError
-                  ? tr("正在恢复工作台连接，恢复后会继续确认停止结果。")
-                  : tr("停止完成后 Cage 会自动退出。取消自动退出只保留窗口，环境仍会停止。"))}
-            </p>
+            <p>{quitStatusMessage(quitting, connectionError, tr)}</p>
             {!quitting.error && (
               <p>
                 <LoaderCircle size={16} className="spin" />{" "}
