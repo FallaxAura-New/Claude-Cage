@@ -85,7 +85,7 @@ import { ClaudeAccountsPanel, useClaudeAccounts } from "./claude-accounts";
 import { AccountProvider, AccountGate, useAccount } from "./account";
 import { LoginReturn } from "./login-return";
 import { TerminalHeader, ExpandSidebar, ExpandPane } from "./pane-headers";
-import { useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
+import { BrowserDownloads, useDownloadNotifications, useDesktopFiles } from "./browser-downloads";
 import { BrowserUploads } from "./browser-uploads";
 import { nativeChooserDesktops } from "./desktop-file-routing.mjs";
 import { AudioControls, MicrophoneIndicator, useAudioInput, useAudioOutput } from "./audio";
@@ -2394,6 +2394,7 @@ function App() {
               pages, pageOpen: managementPage === "plugin-view" ? pluginView : "",
               floatingOpen: floatingPages.map(page => page.key), onView: openPluginView,
               desktopRunning: pluginDesktopRunning, onDesktopStop: stopPluginDesktopApp } : null}
+            downloadAction={<BrowserDownloads key={clientConnectionId} downloads={downloads} ready={status.ready} onStatus={notify} />}
             updateAction={<AppUpdateButton updates={appUpdates} />}
             workspace={selectedProject || status.workspace}
             projects={projects}

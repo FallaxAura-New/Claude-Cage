@@ -280,6 +280,7 @@ export function WorkspaceSidebar({
   onAccountStatus,
   onSafety,
   onCollapse,
+  downloadAction,
   updateAction,
 }) {
   const tr = useTranslation();
@@ -390,6 +391,7 @@ export function WorkspaceSidebar({
           <img className="brand-logo" src={logo} alt="" />
           <span>Cage</span>
         </button>
+        {downloadAction}
         <button
           className="icon-button"
           onClick={onCollapse}

@@ -296,6 +296,35 @@ test("browser SSH failure codes are localized once per code in every language, w
   }
 });
 
+test("native download errors use the workbench language", () => {
+  // Read the messages returned by browser-file. Invalid history records are
+  // handled by the reader and are not passed through to the download panel.
+  const source = read("../../internal/desktopclient/browser_file_desktop.go");
+  const failures = new Set();
+  for (const fn of source.split(/^func /m)) {
+    if (!/^(?:RememberDownload|\(ft NativeFiles\) BrowserFile|SaveDownloadedStream)\(/.test(fn)) continue;
+    for (const [, message] of fn.matchAll(/errors\.New\("([^"]+)"\)/g)) failures.add(message);
+  }
+  assert.ok(failures.size >= 14);
+  // GTK also rejects an invalid operation before invoking browser-file.
+  const gtk = read("../../desktop/linux/cage-desktop.c");
+  const invalid = gtk.match(/reply_error\(reply, "(下载操作[^"]+)"\)/u);
+  assert.ok(invalid);
+  failures.add(invalid[1]);
+  for (const { id } of languages) {
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const tr = (key, ...args) => formatMessage(catalog[key] ?? key, ...args);
+    for (const message of failures) {
+      assert.ok(catalog[message]?.trim(), `${id}: ${message}`);
+      for (const action of ["saveBrowserDownload", "browserDownloadAction"]) {
+        const rendered = nativeFailureMessage(action, message, tr);
+        assert.equal(rendered, catalog[message], `${id}: ${message}`);
+        if (id !== "zh-TW") assert.doesNotMatch(rendered, /\p{Script=Han}/u);
+      }
+    }
+  }
+});
+
 test("browser control failures during tab open are localized once per code", () => {
   assert.deepEqual([...browserControlFailureCodes].sort(), [
     "browser.control.busy",
