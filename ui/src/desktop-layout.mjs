@@ -42,9 +42,11 @@ function reconcile(layout, panes, redirects = {}) {
     if (remaining.delete(id)) kept.set(pane.id, id);
   }
   const keys = new Set(kept.keys());
-  const focus = kept.get(layout.focus) || kept.get(adjacentTerminal(layout.tree, layout.focus, keys));
+  const focusedID = redirects[layout.focus] || layout.focus;
+  const focusRetained = panes.some(pane => pane.id === focusedID);
+  const focus = focusRetained ? focusedID : kept.get(adjacentTerminal(layout.tree, layout.focus, keys));
   const [tree] = reconcileSplits([layout.tree], keys);
-  return { ...layout, panes, focus, zoom: layout.zoom && panes.length > 1 && kept.has(layout.focus),
+  return { ...layout, panes, focus, zoom: layout.zoom && panes.length > 1 && focusRetained,
     tree: mapLeaves(balance(tree, layout.tree), id => kept.get(id)) };
 }
 
