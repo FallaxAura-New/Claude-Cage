@@ -133,7 +133,6 @@ function fixture(native = false, browserComposition = false, options = {}) {
       clipboardActive: options.clipboardActive,
       syncClipboard: options.syncClipboard,
       preparePaste: options.preparePaste,
-      pasteTerminalImage: options.pasteTerminalImage,
       copyText: options.copyText,
       onStatus: (t) => statuses.push(t),
       onFallback: options.onFallback || (() => {}),
@@ -336,8 +335,8 @@ test("a synced image goes to the editor terminal as a path; other pastes keep th
   const cases = [
     { synced: { png: "first PNG" }, terminal: async () => true, shortcut: false, status: "路径已插入终端" },
     { synced: { png: "first PNG" }, terminal: async () => false, shortcut: true },
-    { synced: {}, shortcut: true, probe: false },
-    { synced: undefined, shortcut: true, probe: false },
+    { synced: {}, shortcut: true },
+    { synced: undefined, shortcut: true },
     // An ordinary field whose view changed during the probe gets no shortcut.
     { synced: { png: "first PNG" }, terminal: async f => { f.setTabId("tab-2"); return false; }, shortcut: false, status: "粘贴位置已切换" },
     // A confirmed terminal that lost its view stops instead of pasting elsewhere.
@@ -349,7 +348,11 @@ test("a synced image goes to the editor terminal as a path; other pastes keep th
     f = fixture(true, false, {
       clipboardActive: () => true,
       syncClipboard: async () => c.synced,
-      pasteTerminalImage: async png => { images.push(png); return c.terminal(f); },
+      preparePaste: () => ({
+        terminal: () => c.terminal(f),
+        send: async ({ png }) => images.push(png),
+        dispose() {},
+      }),
     });
     try {
       f.setMode("native");
@@ -357,11 +360,40 @@ test("a synced image goes to the editor terminal as a path; other pastes keep th
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(pasteV(f.keys), c.shortcut, JSON.stringify(c.synced));
       // The terminal receives the synced image, never a fresh clipboard read.
-      assert.deepEqual(images, c.probe === false ? [] : ["first PNG"]);
+      assert.deepEqual(images, c.status === "路径已插入终端" ? ["first PNG"] : []);
       assert.equal(f.reads(), 0);
       if (c.status) assert.ok(f.statuses.some(text => text.includes(c.status)), f.statuses.join());
     } finally { f.controller.dispose(); }
   }
+});
+
+test("switching editor terminals while clipboard sync is pending never sends the image to the second terminal", async () => {
+  const sent = [], released = [];
+  let focused = "A";
+  const preparePaste = () => {
+    const target = focused;
+    return {
+      terminal: async () => true,
+      send: async ({ png }) => {
+        if (focused !== target) throw new Error("粘贴接收位置已切换");
+        sent.push([target, png]);
+      },
+      dispose: () => released.push(target),
+    };
+  };
+  const f = fixture(true, false, {
+    clipboardActive: () => true,
+    caretRect: async () => ({ available: true, context: "a".repeat(32) }),
+    preparePaste,
+    syncClipboard: async () => { focused = "B"; return { png: "A-image" }; },
+  });
+  try {
+    await f.controller.readAndPaste();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(released, ["A"]);
+    assert.ok(!f.keys.some(([, code]) => code === "KeyV"));
+    assert.ok(f.statuses.some(text => text.includes("粘贴接收位置已切换")));
+  } finally { f.controller.dispose(); }
 });
 
 test("a paste waits for clipboard sync and refuses another field at the same coordinates", async () => {
