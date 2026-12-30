@@ -1,6 +1,7 @@
 package diagnostics
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -48,9 +49,7 @@ func (s *Store) ImportLegacy(profile string) error {
 		}
 		stream := s.Stream("legacy", "warn")
 		_, err = io.Copy(stream, r)
-		_ = stream.Close()
-		f.Close()
-		if err != nil {
+		if err := errors.Join(err, stream.Close(), f.Close()); err != nil {
 			return err
 		}
 		if err = os.Remove(path); err != nil {

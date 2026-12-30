@@ -27,6 +27,7 @@ type Stream struct {
 	reported             time.Time
 	batch                []Event
 	batchBytes           int
+	persistError         error
 }
 
 func (s *Store) Stream(source, level string) *Stream {
@@ -49,7 +50,9 @@ func NewStreamWithConsumer(store *Store, source, level string, sink func(string)
 // grow while a slow disk is being drained.
 func (s *Stream) flush() {
 	if s.store != nil {
-		_ = s.store.appendEvents(s.batch)
+		if err := s.store.appendEvents(s.batch); err != nil && s.persistError == nil {
+			s.persistError = err
+		}
 	}
 	s.batch = nil
 	s.batchBytes = 0
@@ -181,7 +184,7 @@ func (s *Stream) Close() error {
 	s.summary()
 	s.flush()
 	s.last = ""
-	return nil
+	return s.persistError
 }
 func (s *Store) Capture(source, level string, r io.Reader) error {
 	w := s.Stream(source, level)
