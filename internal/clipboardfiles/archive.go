@@ -103,6 +103,12 @@ func Write(output io.Writer, paths []string) error {
 	writer := tar.NewWriter(output)
 	names := map[string]bool{}
 	for _, selected := range paths {
+		// Dir(path) treats a trailing separator as part of the directory
+		// itself. Remove only those separators so Rel keeps the selected
+		// folder name as the archive root, without rewriting other parts.
+		for len(selected) > len(filepath.VolumeName(selected))+1 && os.IsPathSeparator(selected[len(selected)-1]) {
+			selected = selected[:len(selected)-1]
+		}
 		name := filepath.Base(selected)
 		if !filepath.IsAbs(selected) || !validName(name) || names[name] {
 			return errors.New("剪贴板文件名称无效或重复")
@@ -136,11 +142,19 @@ func Write(output io.Writer, paths []string) error {
 			}
 			defer file.Close()
 			after, err := file.Stat()
-			if err != nil || !os.SameFile(info, after) || after.Size() != info.Size() {
+			if err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
 				return errors.New("文件已变化，请重新复制")
 			}
-			_, err = io.CopyN(writer, file, info.Size())
-			return err
+			if _, err = io.CopyN(writer, file, info.Size()); err != nil {
+				return err
+			}
+			after, err = file.Stat()
+			current, pathErr := os.Stat(path)
+			if err != nil || pathErr != nil || !os.SameFile(info, current) ||
+				after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+				return errors.New("文件已变化，请重新复制")
+			}
+			return nil
 		})
 		if err != nil {
 			return err
@@ -229,7 +243,9 @@ func copyFiles(paths []string, directory func() (string, error)) ([]string, erro
 	done := make(chan error, 1)
 	go func() { err := Write(writer, paths); writer.CloseWithError(err); done <- err }()
 	copied, err := read(reader, directory)
-	reader.Close()
+	// Keep the receiver's failure when aborting the producer. Otherwise
+	// the producer sees io.ErrClosedPipe and hides the actual error.
+	reader.CloseWithError(err)
 	if writeErr := <-done; writeErr != nil {
 		if len(copied) > 0 {
 			_ = os.RemoveAll(filepath.Dir(copied[0]))

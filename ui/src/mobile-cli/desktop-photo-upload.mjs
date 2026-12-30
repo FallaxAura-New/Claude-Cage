@@ -1,6 +1,8 @@
 import { mobileText } from "./language.mjs";
 import { desktopRequest } from "./transport.mjs";
 
+class UnconfirmedPhotoDelivery extends Error {}
+
 const DEFAULT_CHUNK_SIZE = 44 * 1024;
 const MAX_PNG_BYTES = 20 * 1024 * 1024;
 // Match the host validation limit in internal/workbench/image_input.go.
@@ -125,6 +127,7 @@ export async function uploadDesktopPhoto({
     ? started.chunk_size
     : DEFAULT_CHUNK_SIZE;
   let finished = false;
+  let finishing = false;
   try {
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -142,15 +145,20 @@ export async function uploadDesktopPhoto({
       onProgress?.(Math.min(1, received / bytes.length));
     }
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    await request(endpoint, {
+    finishing = true;
+    const result = await request(endpoint, {
       body: { op: "finish", upload_id: uploadId },
       signal,
     });
+    if (result?.ok !== true) throw new Error("Unconfirmed finish");
     finished = true;
     onProgress?.(1);
   } catch (error) {
     if (!finished) {
       void request(endpoint, { body: { op: "cancel", upload_id: uploadId } }).catch(() => {});
+    }
+    if (finishing && !finished && (!error?.status || [408,409].includes(error.status) || error.status >= 500)) {
+      throw new UnconfirmedPhotoDelivery("Unconfirmed photo delivery", {cause:error});
     }
     throw error;
   }
@@ -201,12 +209,16 @@ export async function uploadDesktopPhotoBatch({
       if (signal?.aborted || error?.name === "AbortError") {
         return { completed, remaining: items.slice(index), aborted: true, error: "" };
       }
-      const message = error?.status === 404
+      const uncertain = error instanceof UnconfirmedPhotoDelivery;
+      const message = uncertain
+        ? mobileText("无法确认已添加图片“{0}”。请先查看远程对话；如未添加，请重新选择这张图片。", item.name || "photo")
+        : error?.status === 404
         ? mobileText("这台电脑尚不支持手机相册传图，请更新电脑端 Cage。")
         : (error?.message || mobileText("图片添加失败，请重试。"));
-      const remaining = items.slice(index);
-      onUpdate?.({ active: false, total, current: index + 1, completed, percent: 0, error: message, remaining });
-      return { completed, remaining, aborted: false, error: message };
+      const remaining = items.slice(uncertain ? index + 1 : index);
+      const uncertainItem = uncertain ? item : undefined;
+      onUpdate?.({ active: false, total, current: index + 1, completed, percent: 0, error: message, remaining, uncertainItem });
+      return { completed, remaining, aborted: false, error: message, uncertainItem };
     }
   }
   onUpdate?.({ active: false, total, current: total, completed, percent: 100, error: "", remaining: [] });

@@ -94,3 +94,39 @@ test("uploadDesktopPhotoBatch preserves failed tail for retry (#1007)", async ()
   assert.equal(retry.error, "");
   assert.deepEqual(completedIDs, ["up-100", "up-200", "up-300"]);
 });
+
+for (const status of [undefined, 408, 409, 502]) {
+  test(`lost or ambiguous photo finish receipt (${status}) is never replayed automatically`, async () => {
+    let nextID=0, first=true;
+    const delivered=[];
+    const items=[{name:"first.png",bytes:new Uint8Array(10)},{name:"second.png",bytes:new Uint8Array(20)}];
+    const request=async(_,{body})=>{
+      if(body.op==="start")return {upload_id:"upload-"+ ++nextID,chunk_size:4096};
+      if(body.op==="chunk")return {received:Buffer.from(body.data,"base64").length};
+      if(body.op==="finish"){
+        delivered.push(body.upload_id);
+        if(first){first=false;throw Object.assign(Error("lost finish response"),{status});}
+      }
+      return {ok:true};
+    };
+    const result=await uploadDesktopPhotoBatch({sessionId:"fixture",items,request,settleMs:0});
+    assert.deepEqual(result.remaining,[items[1]]);
+    assert.equal(result.uncertainItem,items[0]);
+    assert.match(result.error,/first.png/);
+    await uploadDesktopPhotoBatch({sessionId:"fixture",items:result.remaining,request,settleMs:0});
+    assert.deepEqual(delivered,["upload-1","upload-2"]);
+  });
+}
+for (const operation of ["chunk","finish"]) {
+  test(`definite photo ${operation} failure preserves the file for retry`, async()=>{
+    const items=[{name:"first.png",bytes:new Uint8Array(10)},{name:"second.png",bytes:new Uint8Array(20)}];
+    const request=async(_,{body})=>{
+      if(body.op==="start")return {upload_id:"id",chunk_size:4096};
+      if(body.op===operation)throw Object.assign(Error("rejected"),{status:operation==="finish"?400:undefined});
+      return {ok:true};
+    };
+    const result=await uploadDesktopPhotoBatch({sessionId:"fixture",items,request,settleMs:0});
+    assert.deepEqual(result.remaining,items);
+    assert.equal(result.uncertainItem,undefined);
+  });
+}
