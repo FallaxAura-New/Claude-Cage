@@ -544,7 +544,7 @@ func (s *Server) finishAccountLogin(session *terminalSession) {
 		m.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*claudeAccountProbeTimeout)
+	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 2*s.claudeAccounts.probeTimeout())
 	defer cancel()
 	_ = s.confirmClaudeLogin(ctx, id)
 }
@@ -637,7 +637,12 @@ func (s *Server) refreshClaude(ctx context.Context, id string, finished bool) er
 	return call.err
 }
 
-const claudeAccountProbeTimeout = 20 * time.Second
+func (m *claudeAccountManager) probeTimeout() time.Duration {
+	if m.probeBudget > 0 {
+		return m.probeBudget
+	}
+	return 20 * time.Second
+}
 
 func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, call *claudeRefresh, finished bool) {
 	m := &s.claudeAccounts
@@ -650,7 +655,7 @@ func (s *Server) runClaudeRefresh(parent context.Context, id, guestID string, ca
 		err = errClaudeAccessLost
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, claudeAccountProbeTimeout)
+	ctx, cancel := context.WithTimeout(parent, m.probeTimeout())
 	stop := context.AfterFunc(epoch, cancel)
 	defer func() { stop(); cancel() }()
 	reading, probeErr := s.probeClaude(ctx, guestID)

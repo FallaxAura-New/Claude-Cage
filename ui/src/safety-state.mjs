@@ -58,12 +58,19 @@ export function canonicalExitPolicy(value = {}) {
   };
 }
 
-export function reportForSharing(report) {
+// Only the copy for the clipboard is localized. Keep raw report data,
+// diagnostics, state tokens and the list of exported fields unchanged.
+export function reportForSharing(report, display = text => text) {
   return {
     policy: report.policy,
     created_at: report.created_at,
-    checks: report.checks,
-    scope: "采样与运行时策略检查；不代表平台账号资格或完整虚拟化审计",
+    checks: report.checks.map(check => ({
+      ...check,
+      title: display(check.title),
+      evidence: display(check.evidence),
+      ...(check.remedy && { remedy: display(check.remedy) }),
+    })),
+    scope: display("采样与运行时策略检查；不代表平台账号资格或完整虚拟化审计"),
   };
 }
 

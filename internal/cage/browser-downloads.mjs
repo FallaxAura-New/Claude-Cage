@@ -7,6 +7,7 @@ const activeLimit = 50;
 const recoverableLimit = 50;
 const guidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const terminalStates = new Set(["saved", "failed", "canceled"]);
+const unreadableSource = "文件已移动、删除或暂时无法读取";
 
 export class DownloadManager {
   constructor({ directory, save, changed = () => {}, cancel = () => {} }) {
@@ -25,11 +26,14 @@ export class DownloadManager {
   sourceExists(id) {
     try {
       return guidPattern.test(id) && lstatSync(join(this.directory, "Downloads", id)).isFile();
-    } catch { return false; }
+    } catch (error) {
+      // Keep completed transfers until a lookup confirms the file is gone.
+      return error.code === "ENOENT" ? false : null;
+    }
   }
 
   isRecoverable(record) {
-    return record.state === "failed" && record.sourceReady && this.sourceExists(record.id);
+    return record.state === "failed" && record.sourceReady && this.sourceExists(record.id) !== false;
   }
 
   restore() {
@@ -62,7 +66,7 @@ export class DownloadManager {
           record.error = "保存过程被中断。源文件仍在时可以重试；否则请检查 Downloads 中的文件。";
         }
         if (!terminalStates.has(record.state)) continue;
-        record.retryable = record.state === "failed" && record.sourceReady && this.sourceExists(record.id);
+        record.retryable = this.isRecoverable(record);
         this.records.set(record.id, record);
       }
       this.persist();
@@ -162,13 +166,15 @@ export class DownloadManager {
   retry(id) {
     const record = this.records.get(id);
     if (record?.state === "saving") return { ok: true };
-    if (!record || record.state !== "failed" || !record.sourceReady || !this.sourceExists(id)) {
+    const exists = record?.state === "failed" && record.sourceReady && this.sourceExists(id);
+    if (!exists) {
+      const message = exists === null ? unreadableSource : "下载源文件已不可用，请从原网页重新下载。";
       if (record) {
-        record.retryable = false;
-        record.error = "下载源文件已不可用，请从原网页重新下载。";
+        record.retryable = exists === null;
+        record.error = message;
         this.publish(record);
       }
-      throw new Error("下载源文件已不可用，请从原网页重新下载。");
+      throw new Error(message);
     }
     this.enqueue(record);
     return { ok: true };
@@ -188,7 +194,9 @@ export class DownloadManager {
     if (record.state !== "failed") {
       throw new Error("仅支持丢弃保存失败的暂存下载。");
     }
-    if (this.sourceExists(id)) {
+    const exists = this.sourceExists(id);
+    if (exists === null) throw new Error(unreadableSource);
+    if (exists) {
       try { unlinkSync(join(this.directory, "Downloads", id)); } catch (error) {
         if (error?.code !== "ENOENT") throw new Error("无法移除暂存的下载文件。");
       }
@@ -203,10 +211,11 @@ export class DownloadManager {
   }
 
   enqueue(record) {
-    if (!this.sourceExists(record.id)) {
+    const exists = this.sourceExists(record.id);
+    if (!exists) {
       record.state = "failed";
-      record.retryable = false;
-      record.error = "下载源文件不可用，请从原网页重新下载。";
+      record.retryable = exists === null;
+      record.error = exists === null ? unreadableSource : "下载源文件不可用，请从原网页重新下载。";
       this.publish(record);
       return;
     }
@@ -232,7 +241,7 @@ export class DownloadManager {
       } catch (error) {
         record.state = "failed";
         record.error = String(error.message || "保存失败，请检查共享目录后重试。").slice(0, 300);
-        record.retryable = this.sourceExists(record.id);
+        record.retryable = this.isRecoverable(record);
       }
       this.publish(record);
     });

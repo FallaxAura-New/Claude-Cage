@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DownloadManager } from "./browser-downloads.mjs";
@@ -47,6 +48,38 @@ test("failed saves persist and can be retried after controller restart", async t
   assert.equal(reopened.snapshot()[0].state, "saved");
   assert.equal(reopened.snapshot()[0].path, "/shared/Downloads/report.txt");
   assert.equal(new DownloadManager(f.options).snapshot()[0].state, "saved");
+});
+
+test("a temporary lookup failure on restart preserves a completed download for retry", async t => {
+  let attempts = 0;
+  const f = fixture(t, async (id, name) => {
+    if (++attempts === 1) throw new Error("共享连接暂时不可用");
+    assert.equal(readFileSync(join(f.directory, "Downloads", id), "utf8"), "complete source");
+    return { ok: true, path: "/shared/Downloads/" + name };
+  });
+  const id = f.begin();
+  await completed(f.manager, id);
+  const lookup = t.mock.method(fs, "lstatSync", () => {
+    throw Object.assign(new Error("access denied"), { code: "EACCES" });
+  });
+  syncBuiltinESMExports();
+  try {
+    const unavailable = new DownloadManager(f.options);
+    assert.equal(unavailable.snapshot()[0].retryable, true);
+    assert.throws(() => unavailable.sourceFile(id), /源文件/);
+    assert.throws(() => unavailable.retry(id), /暂时无法读取/);
+    assert.throws(() => unavailable.discard(id), /暂时无法读取/);
+    await unavailable.queue;
+    assert.equal(attempts, 1);
+  } finally { lookup.mock.restore(); syncBuiltinESMExports(); }
+  const reopened = new DownloadManager(f.options);
+  assert.equal(reopened.snapshot()[0].retryable, true);
+  assert.equal(reopened.sourceFile(id), join(f.directory, "Downloads", id));
+  reopened.retry(id);
+  reopened.retry(id);
+  await reopened.queue;
+  assert.equal(attempts, 2);
+  assert.equal(reopened.snapshot()[0].state, "saved");
 });
 
 test("interrupted copies are retryable only with a complete source, interrupted downloads are not", async t => {

@@ -581,6 +581,31 @@ func TestFailedBrowserLoginDoesNotConfirmPreviousCredentials(t *testing.T) {
 	}
 }
 
+func TestClaudeLoginProbeDeadlineIsLocal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow, slowList := usageServer(t, 1)
+		normal, normalList := usageServer(t, 1)
+		slow.claudeAccounts.probeBudget = 2 * time.Minute
+		check := func(ctx context.Context, s *Server, id string, want time.Duration) {
+			t.Helper()
+			s.claudeAccounts.probe = func(ctx context.Context, _ string) (claudeGuestSnapshot, error) {
+				<-ctx.Done()
+				return claudeGuestSnapshot{}, ctx.Err()
+			}
+			start := time.Now()
+			err := s.confirmClaudeLogin(ctx, id)
+			if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed != want {
+				t.Fatalf("login returned %v after %v, want deadline after %v", err, elapsed, want)
+			}
+		}
+		check(t.Context(), normal, normalList.Accounts[0].ID, 20*time.Second)
+		check(t.Context(), slow, slowList.Accounts[0].ID, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		check(ctx, slow, slowList.Accounts[0].ID, time.Second)
+	})
+}
+
 func TestOlderClaudeLoginErrorPreservesNewLoginNotice(t *testing.T) {
 	s := testServer(t)
 	a, b := strings.Repeat("a", 24), strings.Repeat("b", 24)

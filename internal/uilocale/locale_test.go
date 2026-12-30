@@ -73,6 +73,22 @@ func TestNativeCatalogMatchesSourceKeys(t *testing.T) {
 			}
 		}
 	}
+	// The macOS startup alert also looks up lock errors by localizedDescription.
+	updates, err := os.ReadFile(filepath.Join("..", "..", "desktop", "Updates.swift"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, locks, start := strings.Cut(string(updates), "struct CageUpdateBusy:")
+	locks, _, end := strings.Cut(locks, "enum CageUpdateProcess {")
+	if !start || !end {
+		t.Fatal("cannot find the update lock messages")
+	}
+	lockMessage := regexp.MustCompile(`"([^"\n]*[\p{Han}][^"\n]*)"`)
+	for _, match := range lockMessage.FindAllStringSubmatch(locks, -1) {
+		if _, ok := reference[match[1]]; !ok {
+			t.Errorf("missing macOS update lock message %q", match[1])
+		}
+	}
 }
 
 func TestMatchHostDisplayLanguages(t *testing.T) {

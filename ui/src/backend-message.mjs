@@ -1,5 +1,10 @@
 import { localizeProjectDetail, projectMessageKeys } from "./project-messages.mjs";
 import { translate } from "./message-catalog.mjs";
+import { localizeNetworkCheck, networkCheckKeys } from "./network-check-messages.mjs";
+import { localizeNativeUpdate, nativeUpdateKeys } from "./native-update-messages.mjs";
+import { localizeOperationMessage, localizeOperationName, operationMessageKeys } from "./operation-messages.mjs";
+import { localizeReportFailure, reportFailureKeys } from "./report-failures.mjs";
+import { localizeSafetyMessage, safetyMessageKeys } from "./safety-messages.mjs";
 
 const JOB_NAMES = new Set([
   "修改主机名",
@@ -33,6 +38,15 @@ const JOB_NAMES = new Set([
   "本次操作",
 ]);
 
+// Only these account diagnostics can carry a host process exit code.
+const accountProbeFailures = new Set([
+  "无法读取账号状态，请确认环境已启动并同步环境组件",
+  "无法隔离读取账号状态：客机命名空间或 sudo 权限受限，请检查客机 unshare/user namespace 权限",
+  "准备终端或启动官方 Claude CLI 失败，请检查目录权限并同步环境组件后重试",
+  "客机账号组件缺失或不可执行，请同步环境组件后重试",
+  "无法连接客机以读取账号状态，请确认环境已启动",
+]);
+
 // The controller sends this placeholder when replaying a sign-in terminal.
 export const signInHistoryHint = "邮箱验证码请填回原登录网页。只有 Claude Code 授权码才填入终端。";
 export const terminalLimitMessage = "最多同时运行 {0} 个终端，请先关闭或归档不用的会话";
@@ -58,8 +72,18 @@ const progressTemplates = [
 const deviceValueMessages = [
   ["实际值：", "实际值：{0}"],
   ["检测到软件渲染：", "检测到软件渲染：{0}"],
-  ["虚拟 GPU 驱动：", "虚拟 GPU 驱动：{0}"],
+  ["已观测到 Claude Desktop 运行状态及版本 ", "已观测到 Claude Desktop 运行状态及版本 {0}"],
 ];
+
+// evaluateDevice may wrap a driver name with several diagnostics in this
+// order. Peel each prefix at most once and keep the actual renderer opaque.
+const rendererPrefixes = [
+  "未观测到请求的 VirGL 渲染器：",
+  "驱动报告未能确认所选 API：",
+  "所选软件后端与实际渲染器不一致：",
+  "虚拟 GPU 驱动：",
+];
+const canvasReadback = "已完成已知颜色回读，字体样本校验值为 {0}；不要求不同设备必须产生不同值。";
 
 const memorySnapshot = "本次瞬时采样：可用物理内存 {0}，系统提交余量（提交上限减已提交量）{1}";
 
@@ -117,6 +141,31 @@ export const backendMessageKeys = [
   "客机磁盘空间不足，无法保存浏览器主页。请在设置的“环境与恢复”中查看客机磁盘用量并清理 APT 安装包缓存，再重新检测。",
   "无法读取客机磁盘用量",
   "安装包缓存未能清理，请确认 APT 空闲后重新盘点",
+  // Cache inventory, protected locations, cleanup and restoration.
+  "相关客户端正在运行，缓存已保留；正常退出后可重新盘点。",
+  "无法完整核对运行进程，缓存已保留。",
+  "目录包含链接、挂载点或特殊文件，已保留。",
+  "目录权限或归属无法确认，已保留。",
+  "文件数量超过本次盘点上限，已保留。",
+  "缓存已变化，请重新盘点。",
+  "原位置已生成新数据，恢复不会覆盖它；原恢复副本已保留。",
+  "移动未完成，原文件和恢复批次均已保留，请重新盘点。",
+  "目录内发现登录、会话、项目或持久磁盘标记，已保留。",
+  "全局账户配置",
+  "网站登录与会话存储",
+  "账户、会话与自定义设置",
+  "可再生成缓存；清理会保留恢复副本。",
+  "仅查看缓存元数据与受保护位置的存在状态，不读取凭据、Cookie 值或会话正文。系统凭据库、项目内容和持久磁盘不参与扫描。",
+  "已移入恢复批次，登录和工作资料保留。",
+  "已恢复缓存。",
+  "缓存选择不属于当前可清理清单，请重新盘点",
+  "缓存操作请求无效",
+  "缓存维护正在进行，请稍后重试",
+  "请先启动当前环境；缓存维护只处理该环境内的数据",
+  "恢复批次无效",
+  "缓存操作未返回完整结果，请重新盘点；原数据与恢复副本均保留",
+  "缓存状态已变化或无法完整核对，请重新盘点；已有数据与恢复副本均保留",
+  "缓存盘点返回无效结果",
   "清理预览已失效，请重新盘点并选择缓存",
   "正在执行自动完整重检，通过后恢复联网",
   "自动重检正在等待当前操作完成",
@@ -184,6 +233,49 @@ export const backendMessageKeys = [
   "Claude 拒绝了本次授权。",
   "本次登录未完成。",
   "未能确认 Claude 登录状态，请重新检查账号",
+  // Terminal options, identity checks and quota discovery.
+  ...accountProbeFailures,
+  "登录终端已关闭",
+  "请先结束此账号的登录或运行中的终端，再更改登录身份",
+  "后台授权只能用于 Claude 登录",
+  "只有 Claude Code 会话可选择自动接续",
+  "手选账号与自动接续需要使用官方 claude 启动命令",
+  "账号交接尚未完成，请先重试或取消交接",
+  "此会话已归档或删除，请先从已归档会话恢复",
+  "主机启动命令与原会话不一致，请恢复原配置后重试",
+  "终端类型无效",
+  "普通终端不能指定 Claude 账号",
+  "Claude 账号 ID 无效",
+  "请先结束该账号正在执行的 CLI 任务，再重新登录",
+  "请先完成此账号正在进行的登录",
+  "Claude 账号状态已变化，请重试",
+  "CCS 使用自己的配置，不能指定 Cage 账号",
+  "Claude 账号身份无效",
+  "终端数量过多",
+  "浏览器控制服务尚未安装",
+  "{0}（退出码 {1}）",
+  "读取账号状态超时，请确认环境已启动并检查 Claude Code",
+  "无法读取 Claude 订阅状态，请确认官方 Claude Code CLI 可正常运行后重试",
+  "无法读取账号状态，请确认环境已启动并检查 Claude Code",
+  "已按 Claude 确认的身份归档",
+  "账号来源或身份已变化，未记录此次额度",
+  "账号来源或身份已变化，请刷新面板",
+  "当前账号池需要直接使用 claude 启动命令",
+  "移动会话支持 claude 或 ccs 配置名，请在主机检查 Claude 启动命令",
+  "正在检查其他账号的额度，请稍后重试",
+  "请先同步环境组件后再查询额度",
+  "请先启动 Cage 环境后再查询额度",
+  "网络已暂停，恢复连接后可查询订阅额度",
+  "默认登录身份已经变化，请刷新账号面板",
+  "未找到要检查的账号",
+  "尚未检测到此账号的有效订阅登录",
+  "Cage 已锁定，请先解锁",
+  "默认登录检查未完成，请重试",
+  "暂时无法读取环境的默认登录，请确认 Claude Code 和环境组件可用后重试",
+  "环境中的登录身份已经变化，请刷新后确认要加入的账号",
+  "默认登录状态已变化，请刷新后重试",
+  "登录身份尚未归档",
+  "请同步环境组件后再检测普通终端的登录",
   // Environment updates and the shared app updater (internal/appupdate).
   "环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。",
   "环境组件清单缺失或上次更新中断，请重新启动环境以重建组件清单；恢复期间外网保持关闭。",
@@ -191,6 +283,32 @@ export const backendMessageKeys = [
   "工作台正在退出，请稍后重试工具更新。",
   ...componentUpdateStates,
   "{0}；失败时可以重试。",
+  ...nativeUpdateKeys,
+  "更新操作无效",
+  "无法创建私有更新目录",
+  "更新目录必须是私有普通目录",
+  "无法创建更新下载任务",
+  "更新下载任务必须是私有普通目录",
+  "更新地址不属于 Cage 的受信发布源",
+  "更新请求无效",
+  "当前构建提交未被源码仓库收录，无法核对提交关系",
+  "更新信息超过允许大小",
+  "更新信息下载中断或超过允许大小",
+  "校验清单不属于同一发行版本",
+  "发行包大小无效或超过 2 GiB",
+  "上一次下载的安装包仍在使用，请稍后重试",
+  "无法创建私有更新文件",
+  "无法保护更新文件",
+  "更新源返回了错误的续传位置",
+  "发行包大小与发布信息不一致",
+  "无法保存更新文件",
+  "此平台尚无 Cage 应用内更新发行包",
+  "当前应用版本无效，无法安全比较更新",
+  "发行包缺少有效的 SHA-256 摘要",
+  "发行包 SHA-256 摘要无效",
+  "发行包缺少校验信息",
+  "发行包校验清单无效或重复",
+  "发行包与校验清单的 SHA-256 不一致",
   "更新源返回了无效的信息",
   "源码更新源未返回有效提交",
   "源码更新源未返回有效的提交关系",
@@ -215,6 +333,10 @@ export const backendMessageKeys = [
   "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。",
   // Windows app update stopped by a PowerShell language-mode policy.
   "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。",
+  ...safetyMessageKeys,
+  ...networkCheckKeys,
+  ...reportFailureKeys,
+  ...operationMessageKeys,
   // Isolation report check titles.
   "环境外出站约束",
   "终端检测通道",
@@ -239,6 +361,31 @@ export const backendMessageKeys = [
   "中转自动切换：已启用（最终出口保持固定）",
   "内置核心未就绪；不会直连回退",
   // Device diagnostics.
+  ...rendererPrefixes.map(prefix => prefix + "{0}"),
+  canvasReadback,
+  "客机尚未提供完整、有效的本地观测数据；请更新组件后重测。",
+  "实际浏览器主版本或系统平台不一致；请恢复浏览器的原生身份设置。",
+  "已提供的浏览器主版本与系统平台信息一致。此项不验证浏览器安装来源。",
+  "浏览器未提供可核对的 Chromium 品牌版本。",
+  "当前文档未暴露 Client Hints，不能据此判定版本一致。",
+  "WebGL 未创建上下文，与已保存的关闭选项一致。",
+  "已保存关闭 WebGL，但实际文档仍可创建上下文；请重新启动浏览器并检查组件。",
+  "着色器编译、链接及 4×4 像素回读符合参考颜色。此结果不证明物理 GPU 直通。",
+  "着色器或像素回读不符合预期，请检查所选后端和驱动。",
+  "WebGL 不可用或像素读取受限，未完成渲染正确性验证。",
+  "未观测到渲染器，不能声称已启用硬件加速。",
+  "已保存阻止 Canvas 读取，但实际文档仍可回读像素；请重新启动浏览器并检查组件。",
+  "图像读取受限，与已保存选项一致。",
+  "已知颜色回读不符合预期。",
+  "当前无法读取 Canvas 像素，未推断实际图像特征。",
+  "文档未获设备标签权限；检测不会申请麦克风权限，也不会把空标签判为通过。",
+  "请在已信任的工作台中检测客机",
+  "检测对象无效",
+  "请先启动客机",
+  "环境操作进行中，请稍后检测",
+  "应用未运行，无法观测进程状态。",
+  "官方应用没有受支持的本地渲染自检接口；未读取登录资料、注入代码或开启调试端口，未用浏览器结果代替应用内观测。",
+  "本地诊断文档未完成，请确认浏览器及客机组件可用后重测。",
   ...deviceValueMessages.map(([, key]) => key),
   "浏览器观测",
   "浏览器 UA 与 Client Hints",
@@ -748,6 +895,17 @@ function translateTemplate(localize, template, ...values) {
   return localize(template, ...values);
 }
 
+function localizeRenderer(value, localize, start = 0) {
+  for (let i = start; i < rendererPrefixes.length; i++) {
+    const prefix = rendererPrefixes[i];
+    if (value.startsWith(prefix)) {
+      const detail = localizeRenderer(value.slice(prefix.length), localize, i + 1);
+      return translateTemplate(localize, prefix + "{0}", detail) ?? value;
+    }
+  }
+  return value;
+}
+
 function localizeSkippedDetail(item, localize) {
   const match = item.match(/^第 (\d+) 个节点 ("(?:[^"\\]|\\.)*")：([\s\S]+)$/);
   if (!match) return localizeBackendMessage(item, localize);
@@ -768,6 +926,10 @@ export function localizeBackendMessage(message, localize = translate) {
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
 
+  const operation = localizeOperationMessage(trimmed, localize, localizeBackendMessage);
+  if (operation !== null) return operation;
+  const nativeUpdate = localizeNativeUpdate(trimmed, localize);
+  if (nativeUpdate !== null) return nativeUpdate;
   const updateHTTP = trimmed.match(/^更新源返回 HTTP (\d{3})，请稍后重试$/);
   if (updateHTTP) return translateTemplate(localize, "更新源返回 HTTP {0}，请稍后重试", updateHTTP[1]) ?? trimmed;
   const updateRoute = trimmed.match(/^主机网络无法连接更新源，Cage 代理也不可用：(.+)$/);
@@ -777,6 +939,13 @@ export function localizeBackendMessage(message, localize = translate) {
     return translateTemplate(localize, "{0}；失败时可以重试。", localize(retryUpdate[1])) ?? trimmed;
   }
   if (trimmed === "请先启动 Cage 环境。") return translateTemplate(localize, "请先启动 Cage 环境") ?? trimmed;
+
+  const safety = localizeSafetyMessage(trimmed, localize);
+  if (safety !== null) return safety;
+  const networkCheck = localizeNetworkCheck(trimmed, localize, localizeBackendMessage);
+  if (networkCheck !== null) return networkCheck;
+  const reportFailure = localizeReportFailure(trimmed, localize, localizeBackendMessage);
+  if (reportFailure !== null) return reportFailure;
 
   const disagreement = trimmed.match(/^(.+?)。同一出口 IP 的定位结果不同（设置检测 (.+?)，联网检查 (.+)）$/);
   if (disagreement) {
@@ -805,6 +974,15 @@ export function localizeBackendMessage(message, localize = translate) {
     const match = trimmed.match(pattern);
     if (match) return translateTemplate(localize, key, ...match.slice(1)) ?? trimmed;
   }
+  if (trimmed.startsWith("已完成已知颜色回读")) {
+    const checksum = trimmed.match(/^已完成已知颜色回读，字体样本校验值为 ((?:[0-9a-f]{8})?)；不要求不同设备必须产生不同值。$/);
+    if (checksum) return translateTemplate(localize, canvasReadback, checksum[1] || localize("未观测")) ?? trimmed;
+  }
+  if (trimmed === "已观测到 Claude Desktop 运行状态及版本") {
+    return translateTemplate(localize, "已观测到 Claude Desktop 运行状态及版本 {0}", localize("未观测")) ?? trimmed;
+  }
+  const renderer = localizeRenderer(trimmed, localize);
+  if (renderer !== trimmed) return renderer;
   for (const [prefix, key] of deviceValueMessages) {
     if (trimmed.startsWith(prefix)) return translateTemplate(localize, key, trimmed.slice(prefix.length)) ?? trimmed;
   }
@@ -955,15 +1133,18 @@ export function localizeBackendMessage(message, localize = translate) {
   if ((m = trimmed.match(/^设置已保存，([\s\S]+)$/))) {
     return translateTemplate(localize, "设置已保存，{0}", localizeBackendMessage(m[1], localize)) ?? trimmed;
   }
+  if ((m = trimmed.match(/^(.+)（退出码 (\d+)）$/)) && accountProbeFailures.has(m[1])) {
+    return translateTemplate(localize, "{0}（退出码 {1}）", localize(m[1]), m[2]) ?? trimmed;
+  }
   if ((m = trimmed.match(/^程序提前结束（退出码 (-?\d+)），未返回可识别的原因$/))) {
     return translateTemplate(localize, "程序提前结束（退出码 {0}），未返回可识别的原因", m[1]) ?? trimmed;
   }
   if ((m = trimmed.match(/^(.+)失败$/)) && JOB_NAMES.has(m[1])) {
     return translateTemplate(localize, "{0}失败", localize(m[1])) ?? trimmed;
   }
-  if ((m = trimmed.match(/^([^：。]+)失败：([^。]+)。([\s\S]*)$/))) {
+  if ((m = trimmed.match(/^((?:准备 |操作 ).+?|[^：。]+)失败：([^。]+)。([\s\S]*)$/))) {
     const [, action, reason, next] = m;
-    const translatedAction = localize(action);
+    const translatedAction = localizeOperationName(action, localize);
     const translatedReason = localizeBackendMessage(reason, localize);
     const translatedNext = next ? localizeBackendMessage(next, localize) : "";
     if (translatedAction !== action || translatedReason !== reason || (next && translatedNext !== next)) {

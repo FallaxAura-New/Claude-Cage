@@ -6,6 +6,7 @@ import { Modal } from "./modal";
 import { stopAndExit } from "./quit";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
+import { nativeUpdateHasAdvice } from "./native-update-messages.mjs";
 
 const activePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 const checkInterval = 6 * 60 * 60 * 1000;
@@ -185,7 +186,7 @@ function InstallConfirmation({ updates, onStatus }) {
 // The updater may already supply a full recovery instruction. Check the
 // source message so the button doesn't repeat or contradict it in any locale.
 function hasUpdateAdvice(message) {
-  return /(?:稍后重试|请重新下载|可稍后继续|可重新检测更新。|对应平台文件。)$/.test(message);
+  return nativeUpdateHasAdvice(message) || /(?:稍后重试|请重新下载|可稍后继续|可重新检测更新。|对应平台文件。)$/.test(message);
 }
 
 export function AppUpdateButton({ updates }) {

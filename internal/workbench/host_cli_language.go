@@ -28,9 +28,12 @@ func hostCLIMessages(profile string) cliMessages {
 	return cliLanguages[uilocale.Load(profile).Active(uilocale.Host)]
 }
 
+// CLIText renders the host's own notices in the language selected at startup.
+type CLIText func(string) string
+
 // HostCLIText lets the command entry point render its own messages before
 // connecting to the workbench, including errors in the command line itself.
-func HostCLIText(profile string) func(string) string {
+func HostCLIText(profile string) CLIText {
 	return hostCLIMessages(profile).text
 }
 
@@ -63,10 +66,18 @@ func (e cliDisplayError) Error() string { return e.message }
 func (e cliDisplayError) Unwrap() error { return e.error }
 
 func (m cliMessages) displayError(err error) error {
-	if err == nil || m == nil {
+	if m == nil {
 		return err
 	}
-	if translated := m.text(err.Error()); translated != err.Error() {
+	return CLIText(m.text).DisplayError(err)
+}
+
+// DisplayError localizes a known controller failure without losing its cause.
+func (text CLIText) DisplayError(err error) error {
+	if err == nil || text == nil {
+		return err
+	}
+	if translated := text(err.Error()); translated != err.Error() {
 		return cliDisplayError{err, translated}
 	}
 	return err
