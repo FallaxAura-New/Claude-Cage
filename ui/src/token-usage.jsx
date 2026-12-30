@@ -22,8 +22,21 @@ function UsageCurve({ series, mode, metric }) {
   const tr = useTranslation();
   const locale = activeInterfaceLanguage();
   const [hover, setHover] = useState(null);
-  const width = 960, height = 220, left = metric==="cost" ? 112 : 64, top = 16, bottom = 32;
+  const tickLabels = useRef(null);
+  const [tickWidth, setTickWidth] = useState(0);
+  const width = 960, height = 220, top = 16, bottom = 32;
   const max = Math.max(0,...series.map(point => point.value || 0)) || 1;
+  const ticks = [0, max/2, max];
+  // Measure in SVG units so the margin follows localized text and font changes.
+  useLayoutEffect(() => {
+    const labels = tickLabels.current;
+    const measure = () => setTickWidth(Math.ceil(labels.getBBox().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(labels);
+    return () => observer.disconnect();
+  }, [locale, metric, max]);
+  const left = Math.max(metric==="cost" ? 112 : 64, tickWidth + 12 + 4);
   const plotHeight = height - top - bottom;
   const x = index => left + index / Math.max(1,series.length-1) * (width-left-16);
   const y = value => top + plotHeight * (1 - value/max);
@@ -54,7 +67,7 @@ function UsageCurve({ series, mode, metric }) {
         ` L${pts.at(-1)[0]},${base} Z`,
       )
       .join(" ");
-  }, [series, max]);
+  }, [series, max, left]);
   const hoveredPoint = hover === null ? null : series[hover];
   const point = typeof hoveredPoint?.value === "number" ? hoveredPoint : null;
   const label = tr(tokenMetrics.find(([key])=>key===metric)?.[1]);
@@ -72,10 +85,10 @@ function UsageCurve({ series, mode, metric }) {
           <stop offset="100%" stopColor="var(--success)" stopOpacity="0.01" />
         </linearGradient>
       </defs>
-      {[0,.5,1].map(fraction => <g key={fraction}>
-        <line x1={left} x2={width-16} y1={y(max*fraction)} y2={y(max*fraction)} className="token-grid-line" />
-        <text x={left-12} y={y(max*fraction)+4} textAnchor="end">{metric==="cost" ? usd(max*fraction) : compactTokens(max*fraction, locale)}</text>
-      </g>)}
+      {ticks.map(value => <line key={value} x1={left} x2={width-16} y1={y(value)} y2={y(value)} className="token-grid-line" />)}
+      <g ref={tickLabels} className="token-curve-labels" textAnchor="end">
+        {ticks.map(value => <text key={value} x={left-12} y={y(value)+4}>{metric==="cost" ? usd(value) : compactTokens(value, locale)}</text>)}
+      </g>
       {areaPath && <path d={areaPath} fill="url(#token-curve-fill)" />}
       {point && <line x1={x(hover)} x2={x(hover)} y1={top} y2={height-bottom} className="token-curve-guide" />}
       <path d={path} className="token-curve-line" />
@@ -86,7 +99,7 @@ function UsageCurve({ series, mode, metric }) {
           onFocus={()=>setHover(index)} onBlur={()=>setHover(null)} />
       </g>)}
       {[0,Math.floor((series.length-1)/2),series.length-1].filter((n,index,items)=>n>=0&&items.indexOf(n)===index)
-        .map(index=><text key={index} x={x(index)} y={height-8} textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
+        .map(index=><text key={index} x={x(index)} y={height-8} direction="ltr" textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
     </svg></div>
     <p className="token-chart-caption" aria-live="polite">{point ? pointLabel(point) : caption}</p>
   </>;
