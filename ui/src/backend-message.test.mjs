@@ -14,8 +14,15 @@ test("terminal creation and login errors reach the UI in the selected language",
   const login = read("../../internal/workbench/terminal_login_link.go");
   // Use the host's actual strings so changes to the Go messages cannot
   // silently leave the catalogs and the UI tests in agreement with each other.
+  // Only a phone's automatic resume can emit errTerminalShell. Its copy
+  // lives in the mobile client, which currently offers Chinese and Russian.
   const messages = [
-    ...Array.from((service + worktree).matchAll(/\berrTerminal\w+\s*=\s*errors\.New\("([^"]+)"\)/g), match => match[1]),
+    ...Array.from((service + worktree).matchAll(/\b(errTerminal\w+|errCodeUnlinked)\s*=\s*errors\.New\("([^"]+)"\)/g))
+      .filter(([, name, source]) => {
+        if (name !== "errTerminalShell") return true;
+        assert.ok(JSON.parse(read("./mobile-cli/ru.json"))[source]?.trim());
+        return false;
+      }).map(([, , source]) => source),
     ...Array.from(login.matchAll(/http\.Error\(w, "([^"]+)",/g), match => match[1]),
   ];
   assert.ok(messages.length >= 13, "expected terminal, worktree and sign-in errors from the host");

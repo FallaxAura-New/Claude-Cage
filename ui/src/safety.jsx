@@ -135,7 +135,8 @@ export function SafetyPanel({
   };
   const copy = async () => {
     try {
-      await writeClipboard(JSON.stringify(reportForSharing(report), null, 2));
+      const shared = reportForSharing(report, text => localizeBackendMessage(text, tr));
+      await writeClipboard(JSON.stringify(shared, null, 2));
       setNotice("已复制报告，不含代理凭据、IP 地址和本机路径");
     } catch {
       setError("无法写入本机剪贴板，请检查浏览器的剪贴板权限。");
