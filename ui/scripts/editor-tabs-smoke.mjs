@@ -85,8 +85,23 @@ try {
     assert.ok(await close.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1));
     if (process.env.EDITOR_EVIDENCE) await page.screenshot({path:process.env.EDITOR_EVIDENCE+"-"+width+".png",animations:"disabled"});
   }
+  // The editor has neither a terminal breadcrumb nor, at this width, a sidebar.
+  const modifier=await page.evaluate(()=>/Mac/i.test(navigator.platform)?"Meta":"Control");
+  const menu=page.getByRole("menu",{name:"新建终端",exact:true});
+  await page.keyboard.press(modifier+"+Shift+Enter");
+  await menu.waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"hidden"});
+  assert.ok(await active("eta").evaluate(el=>el===document.activeElement));
+  assert.equal(state.terminals.length,0);
+  await activate(()=>page.keyboard.press(modifier+"+1"));
+  await selected("alpha");
+  await page.evaluate(()=>window.cageNativeAction("newTerminal"));
+  await menu.getByRole("menuitem",{name:"普通终端"}).click();
+  await page.locator(".terminal-chrome:visible").waitFor();
+  assert.deepEqual(state.terminals.map(tab=>tab.workspace),["/projects/alpha"]);
   assert.deepEqual(errors,[]);
-  console.log("PASS editor tabs: two distinct editors, keyboard and pointer activation, reuse, cancel and close, overflow at three widths");
+  console.log("PASS editor tabs: distinct editors, activation, reuse, cancel and close, overflow at three widths, new terminal in the active project");
 } finally {
   await browser.close();
 }

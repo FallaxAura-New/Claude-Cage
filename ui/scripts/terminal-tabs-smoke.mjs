@@ -11,7 +11,7 @@ for (const [platform, navigatorPlatform, key] of [
   const session = { id: "conversation", title: "准备说明", workspace: projects[1], updated_at: "2026-11-11T12:00:00Z" };
   Object.assign(entries[1], { kind: "claude", cli_session_id: session.id, title: session.title });
   const archive = [], stops = [], dismissed = [];
-  let opens = 0;
+  let opens = 0, dismissDelay;
   const { browser, page, state, errors } = await createWorkbench({
     url: process.env.CAGE_UI_URL,
     clientContext: { mode: "local", connection_id: "local", client_platform: platform, server_platform: platform, connection: { state:"disconnected" } },
@@ -37,9 +37,10 @@ for (const [platform, navigatorPlatform, key] of [
         if (tab) tab.closed = true;
         return route.fulfill({ json: tab ? { stopped:[target.id] } : { skipped:[target.id] } });
       });
-      await page.route("**/api/terminals/dismiss-ended", route => {
+      await page.route("**/api/terminals/dismiss-ended", async route => {
         const [target] = route.request().postDataJSON().terminals;
         dismissed.push(target);
+        if (dismissDelay) await dismissDelay;
         const tab = state.terminals.find(t => t.id === target.id && t.generation === target.generation && t.closed);
         state.terminals = state.terminals.filter(t => t !== tab);
         return route.fulfill({ json: tab ? { dismissed:[tab.id] } : { kept:[target.id] } });
@@ -166,6 +167,81 @@ for (const [platform, navigatorPlatform, key] of [
       return node === document.activeElement && box.left >= outer.left - 1 && box.right <= outer.right + 1;
     }, await focused.elementHandle(), { timeout: 1300 });
     assert.equal((await names(strip))[8], beforeDrag[1]);
+    // Home remembers the previous tab. Closing it there would discard its replay.
+    state.terminals = [0, 2, 4, 6, 8].map(i => ({ ...entries[i], closed: i !== 8 }));
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.reload();
+    const ended = sidebar.getByRole("tab", { name: "任务 0", exact: true });
+    await ended.click();
+    await pane("tab0").waitFor();
+    await sidebar.getByRole("button", { name: "工作台", exact: true }).click();
+    await pane("tab0").waitFor({ state: "hidden" });
+    const beforeClose = dismissed.length;
+    await page.keyboard.press(key + "+w");
+    await page.evaluate(() => window.cageNativeAction("closeTab"));
+    assert.equal(dismissed.length, beforeClose, "Close Tab on Home must preserve the hidden terminal");
+    await ended.click();
+    await pane("tab0").waitFor();
+    await page.evaluate(() => window.cageNativeAction("closeTab"));
+    await ended.waitFor({ state: "hidden" });
+    assert.deepEqual(dismissed.slice(beforeClose), [{ id: "tab0", generation: 1 }]);
+    await pane("tab2").waitFor();
+    // Closing an explicit sidebar row on Home should only remove that row.
+    const home = sidebar.getByRole("button", { name: "工作台", exact: true });
+    const welcome = page.locator(".welcome:visible");
+    const rowByIndex = i => sidebar.getByRole("tab", {name: entries[i].title, exact: true});
+    await home.click();
+    await welcome.waitFor();
+    await rowByIndex(2).hover();
+    await sidebar.getByRole("group", {name: "任务 2 的操作"}).locator('[aria-haspopup="menu"]').click();
+    await page.getByRole("menuitem", {name: "关闭终端", exact: true}).click();
+    await rowByIndex(2).waitFor({state: "hidden"});
+    assert.ok(await welcome.isVisible(), "closing a hidden row selected its neighbor");
+
+    // A close started in a visible pane can finish after the user leaves it.
+    const closeThenLeave = async (index, destination, view) => {
+      await rowByIndex(index).click();
+      let release;
+      dismissDelay = new Promise(resolve => { release = resolve; });
+      const started = page.waitForRequest("**/api/terminals/dismiss-ended");
+      await pane(entries[index].id).getByRole("button", {name: "关闭当前标签"}).click();
+      await started;
+      await destination.click();
+      await view.waitFor();
+      release();
+      await rowByIndex(index).waitFor({state: "hidden"});
+      assert.ok(await view.isVisible(), "a late close replaced the user's current page");
+    };
+    await closeThenLeave(4, home, welcome);
+    await closeThenLeave(6, page.getByRole("button", {name: "Claude 账号管理", exact: true}), page.locator(".management-page:visible"));
+    assert.deepEqual(dismissed.slice(beforeClose), [0, 2, 4, 6].map(i => ({id: entries[i].id, generation: entries[i].generation})));
+    await rowByIndex(8).click();
+    await pane("tab8").waitFor();
+
+    // The narrow sidebar owns the draft. A late response must not collapse it.
+    state.terminals = [0, 2].map(i => ({ ...entries[i], closed: true }));
+    await page.reload();
+    await rowByIndex(0).click();
+    await pane("tab0").waitFor();
+    await page.setViewportSize({ width: 390, height: 760 });
+    const expand = page.getByRole("button", {name: "展开侧栏", exact: true});
+    if (await expand.isHidden()) await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+    let resumeClose;
+    dismissDelay = new Promise(resolve => { resumeClose = resolve; });
+    const closing = page.waitForRequest("**/api/terminals/dismiss-ended");
+    await pane("tab0").getByRole("button", { name: "关闭当前标签" }).click();
+    await closing;
+    await expand.click();
+    await page.getByRole("button", {name: "alpha 的操作", exact: true}).click();
+    await page.getByRole("menuitem", {name: "外观", exact: true}).click();
+    const blue = page.getByRole("radio", { name: "蓝色", exact: true });
+    await page.keyboard.press("ArrowRight");
+    assert.ok(await blue.isChecked());
+    resumeClose();
+    await rowByIndex(0).waitFor({ state: "hidden" });
+    assert.ok(await blue.isVisible(), "the pending close discarded the open appearance dialog");
+    assert.ok(await blue.isChecked());
+    assert.ok(await blue.evaluate(input => document.activeElement === input));
     assert.deepEqual(errors,[]);
     console.log("PASS",platform,"cross-project drag, cancel, shortcuts, close, resume, replacement, narrow edge scroll");
   } finally { await browser.close(); }

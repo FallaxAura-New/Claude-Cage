@@ -134,6 +134,8 @@ function readStoredProjectAppearances(key) {
   catch { return {}; }
 }
 
+const projectAppearanceOpen = () => Boolean(document.getElementById("project-appearance"));
+
 function App() {
   const tr = useTranslation();
   const { account } = useAccount();
@@ -608,8 +610,8 @@ function App() {
   }, [audio.error]);
   const groups = useMemo(() => projectGroups(status), [status?.project_groups, status?.projects]);
   const projects = useMemo(() => groups.map(group => group.workspace), [groups]);
-  const selectedWorkspace = selectedProject || status?.workspace;
-  const workspace = groups.find(group => group.folders.includes(selectedWorkspace))?.workspace || selectedWorkspace;
+  const groupWorkspace = path => groups.find(group => group.folders.includes(path))?.workspace || path;
+  const workspace = groupWorkspace(selectedProject || status?.workspace);
   const contentWorkspace =
     terminal && !showHome ? current.workspace : workspace;
   const setupProxy = needsProxySetup(settings, status, proxy);
@@ -1055,10 +1057,13 @@ function App() {
       sessionsChanged();
     } catch (error) { notify(error.message); }
   };
-  const newTerminalHere = (event) =>
-    newTerminal(contentWorkspace, event?.currentTarget?.tagName === "BUTTON"
-      ? menuAnchor(event) : { anchor: terminalTrigger.current });
-  const terminalMenuAt = (location) => terminalChoice?.anchor?.dataset.terminalLocation === location && (
+  const newTerminalHere = () => {
+    const editor = browserVisible && current?.kind === "editor" && current.workspace;
+    newTerminal(editor ? groupWorkspace(editor) : contentWorkspace, {
+      anchor: terminalTrigger.current, surface: workspaceBox.current, returnFocus: document.activeElement,
+    });
+  };
+  const terminalMenuAt = (location) => terminalChoice && (terminalChoice.anchor?.dataset.terminalLocation ?? "workspace") === location && (
     <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
@@ -1131,16 +1136,21 @@ function App() {
     // The browser visibility effect restores the previous view for an empty
     // browser. Do not overwrite it when a close response follows its event.
     if (tab.kind !== "terminal" && !tabs.some(item => item.id !== tab.id && item.kind !== "terminal")) return;
+    // A terminal can be dismissed from the sidebar or after leaving its pane.
+    // Remember the next tab without navigating away from the current page.
+    const view = notificationViewRef.current;
+    const keepPage = tab.kind === "terminal" && (view.showHome || view.managementPage || view.desktopOpen ||
+      view.settingsOpen || view.dialog || projectAppearanceOpen());
     if (split && (tab.id === active || tab.id === other.id)) {
       const remaining = tab.id === active ? other.id : active;
       setLayout({ active: remaining });
-      await select(remaining);
+      if (!keepPage) await select(remaining);
     } else if (active === tab.id && !terminalGroups.some(tree => containsPane(tree, tab.id))) {
       const group = tab.kind === "terminal" ? openTerminals : browserTabs;
       const at = group.findIndex((item) => item.id === tab.id);
       const next = group[at + 1] || group[at - 1];
-      if (next) await select(next.id);
-      else setActive("");
+      if (next && !keepPage) await select(next.id);
+      else setActive(next?.id || "");
     }
   };
   // Closes only tabs whose process has ended. The host re-checks each one and
@@ -1735,6 +1745,10 @@ function App() {
     return () => document.removeEventListener("cage-close-modal", close);
   }, [managementPage]);
   useEffect(() => {
+    // Home retains the previous tab for navigation, but Close Tab must not dismiss it.
+    const hasCurrentTab = Boolean(current && !showHome);
+    // The sidebar mounts its own project appearance dialog without re-rendering App.
+    const projectDialogOpen = () => Boolean(projectDialog || projectAppearanceOpen());
     const key = (event) => {
       // Workbench shortcuts can stop the event before remote input sees it.
       window.dispatchEvent(new Event("cage-input-interrupted"));
@@ -1746,6 +1760,7 @@ function App() {
       // the document. Use the same terminal shortcuts as the pane header.
       const inTerminal = Boolean(targetEl?.closest(".terminal-lane, .split-terminal-tabs") ||
         (targetEl === document.body && switchingTerminals));
+      const hasProjectDialog = projectDialogOpen();
       const intent = resolveWorkbenchShortcut(event, {
         isMac,
         inEnvironmentDialog: Boolean(document.querySelector("[data-environment-dialog]")),
@@ -1757,15 +1772,15 @@ function App() {
           transfer ||
           details ||
           safetyOpen ||
-          projectDialog ||
+          hasProjectDialog ||
           terminalChoice ||
           rename,
         ),
         inDesktopPane,
         inTerminal,
-        hasProjectDialog: Boolean(projectDialog),
+        hasProjectDialog,
         hasRename: Boolean(rename),
-        hasCurrentTab: Boolean(current),
+        hasCurrentTab,
         desktopOpen,
         switchTabCount: switchTabs.length,
       });
@@ -1833,7 +1848,7 @@ function App() {
         dialog ||
         details ||
         safetyOpen ||
-        projectDialog ||
+        projectDialogOpen() ||
         terminalChoice ||
         rename
       );
@@ -1858,8 +1873,9 @@ function App() {
         if (command === "closeTab") document.dispatchEvent(new Event("cage-close-modal"));
         return;
       }
+      const hasProjectDialog = projectDialogOpen();
       if (command === "settings") {
-        if (!projectDialog && !rename && !dialog) openSettings();
+        if (!hasProjectDialog && !rename && !dialog) openSettings();
         return;
       }
       if (hostBrowserOpen && ["newTab", "closeTab"].includes(command) &&
@@ -1876,14 +1892,14 @@ function App() {
           !settingsOpen &&
           !managementPage &&
           !dialog &&
-          !projectDialog &&
+          !hasProjectDialog &&
           !rename
         )
           setProjectDialog({ path: "" });
         return;
       }
       if (
-        (settingsOpen || managementPage || dialog || projectDialog || terminalChoice || rename) &&
+        (settingsOpen || managementPage || dialog || hasProjectDialog || terminalChoice || rename) &&
         ["newTab", "newTerminal"].includes(command)
       )
         return;
@@ -1903,7 +1919,7 @@ function App() {
           transfer ||
           details ||
           safetyOpen ||
-          projectDialog ||
+          hasProjectDialog ||
           terminalChoice ||
           rename
         )
@@ -1913,7 +1929,7 @@ function App() {
           if (accountDesktops.canHide) accountDesktops.hidePane(activeDesktopID);
           else setDesktopOpen(false);
         }
-        else if (current) await closeTab(current);
+        else if (hasCurrentTab) await closeTab(current);
       }
       if (command === "quit") {
         if (quitAfterStop.current) return;
@@ -2561,6 +2577,7 @@ function App() {
           )}
           <main className={`workspace ${split || visibleTerminalTree ? "workspace-split" : ""}`} ref={workspaceBox} hidden={Boolean(managementPage)}
             style={{ "--split-left": `${100 * (dualBrowser && nativeSplit?.fraction || 0.5)}%` }}>
+            {terminalMenuAt("workspace")}
             {dropTarget && <div aria-hidden="true" className={`split-drop split-${dropTarget.side}`} style={dropTarget.style}>
               {dropTarget.pane
                 ? { left: tr("向左拆分"), right: tr("向右拆分"), top: tr("向上拆分"), bottom: tr("向下拆分") }[dropTarget.side]
