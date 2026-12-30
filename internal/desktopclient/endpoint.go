@@ -15,6 +15,7 @@ type State struct {
 	Tickets           sessionTickets
 	UIApprovals       UIApprovalBroker
 	DiagnosticMu      sync.Mutex
+	notificationMu    sync.Mutex
 	diagnosticReports eventBudget
 	agentNativeQueue  agentNativeQueue
 	aboutChecks       appupdate.AboutChecks

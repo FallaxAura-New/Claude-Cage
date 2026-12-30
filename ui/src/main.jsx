@@ -117,11 +117,10 @@ import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
 import { isWindowFocused, useWindowVisibility } from "./window-visibility";
+import { useNotificationPreferences } from "./use-notification-preferences";
 import {
   createNotificationDeduplicator,
-  defaultNotificationPreferences,
   dispatchDesktopNotification,
-  normalizeNotificationPreferences,
 } from "./notifications.mjs";
 import { AppUpdateButton, AppUpdateDialog, useAppUpdates } from "./app-updates";
 import "./appearance.css";
@@ -1489,7 +1488,8 @@ function App() {
     if (windowVisible) refreshStatus.current?.();
   }, [windowVisible]);
   useWorkbenchReady(Boolean(settings && status && !fatal && !connectionError));
-  const notificationPrefsRef = useRef(defaultNotificationPreferences);
+  const notificationPreferences = useNotificationPreferences();
+  const notificationPrefsRef = notificationPreferences.confirmed;
   const notificationDedupRef = useRef(null);
   if (!notificationDedupRef.current) notificationDedupRef.current = createNotificationDeduplicator();
   const desktopUpdatePromptingRef = useRef(false);
@@ -1538,17 +1538,6 @@ function App() {
     tr,
   };
   useEffect(() => {
-    const controller = new AbortController();
-    api("/client/notifications", undefined, undefined, {}, { signal: controller.signal })
-      .then((value) => {
-        if (!controller.signal.aborted) {
-          notificationPrefsRef.current = normalizeNotificationPreferences(value);
-        }
-      })
-      .catch(() => {});
-    const onUpdated = (event) => {
-      notificationPrefsRef.current = normalizeNotificationPreferences(event.detail);
-    };
     const onClicked = (event) => {
       const detail = event.detail || {};
       if (!detail.terminal_id) return;
@@ -1564,11 +1553,8 @@ function App() {
       setHome(false);
       void state.select(tabId, true);
     };
-    window.addEventListener("cage-notification-preferences", onUpdated);
     window.addEventListener("cage-notification-click", onClicked);
     return () => {
-      controller.abort();
-      window.removeEventListener("cage-notification-preferences", onUpdated);
       window.removeEventListener("cage-notification-click", onClicked);
     };
   }, []);
@@ -2996,6 +2982,7 @@ function App() {
       <BrowserUploads requests={status.ready ? browser.uploads : []} onStatus={notify} />
       {settingsOpen && (
         <SettingsPanel
+          notificationPreferences={notificationPreferences}
           current={settings}
           status={status}
           workspace={workspace}
