@@ -310,7 +310,7 @@ func (s *start) ensureRunningLocked() error {
 	if !s.limaOverridesOK() {
 		return errStop
 	}
-	warnDomains(s.state, s.io.Stderr)
+	warnNetworkPolicy(s.state, s.io.Stderr)
 	// Two VMs set to one port: the second would fail to start.
 	if o.SSHPort > 0 {
 		if all, err := b.List(s.ctx); err == nil {
