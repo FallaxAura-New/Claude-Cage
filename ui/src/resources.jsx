@@ -12,6 +12,8 @@ const allocationFrom = (data) => ({
   cpus: data.cpus,
   disk_gib: data.disk_gib,
 });
+const allocationFields = ["memory_gib", "cpus", "disk_gib"];
+const sameAllocation = (a,b) => Boolean(a && b && a.automatic === b.automatic && (a.automatic || allocationFields.every(key => a[key] === b[key])));
 
 export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onSavingChange }) {
   const tr = useTranslation();
@@ -23,9 +25,17 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onS
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState(false);
   const savedRevision = React.useRef(0);
+  const previousAllocation = React.useRef(null);
   useEffect(() => {
     if (data && data.runtime !== "container") {
-      setDraft((current) => !current || (current.automatic && data.automatic) ? allocationFrom(data) : current);
+      const previous = previousAllocation.current;
+      const next = allocationFrom(data);
+      previousAllocation.current = next;
+      setDraft(current => {
+        if (!current || !previous || sameAllocation(current, previous)) return next;
+        if (current.automatic) return current;
+        return { ...current, ...Object.fromEntries(allocationFields.map(key => [key, current[key] === previous[key] ? next[key] : current[key]])) };
+      });
     }
   }, [data]);
   const save = async (event) => {
@@ -89,7 +99,7 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onS
   const resourceError = error || readError || data?.resource_error;
   const resourcesVerified = data?.resources_verified === true && !resourceError;
   const busy = saving || starting || status.job?.running;
-  const dirty = draft && data && (draft.automatic !== data.automatic || (!draft.automatic && (draft.memory_gib !== data.memory_gib || draft.cpus !== data.cpus || draft.disk_gib !== data.disk_gib)));
+  const dirty = draft && data && !sameAllocation(draft, data);
   useEffect(() => {
     onDirtyChange?.(Boolean(dirty));
     return () => onDirtyChange?.(false);

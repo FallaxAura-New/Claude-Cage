@@ -103,7 +103,7 @@ def transcripts(home, config):
                 agents = item / "subagents"
                 if agents.is_dir() and ordinary(agents):
                     for child in sorted(agents.iterdir()):
-                        if child.suffix == ".jsonl":
+                        if child.suffix == ".jsonl" and ".orphaned-" not in child.name:
                             source = transcript_source(home, child)
                             if source is not None:
                                 yield child, source

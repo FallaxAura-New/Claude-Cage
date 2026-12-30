@@ -117,7 +117,7 @@ export function TokenUsagePanel({ onConfirm }) {
   const [client,setClient] = useState("all");
   const [mode,setMode] = useState("daily"), [selected,setSelected] = useState("");
   const [hoveredDate,setHoveredDate] = useState("");
-  const generation = useRef(0), pending = useRef(false), mounted = useRef(false);
+  const generation = useRef(0), pending = useRef(null), mounted = useRef(false);
   const mutationError = useRef(false);
   const heatScroll = useRef(null), activityRef = useRef(null), tooltipRef = useRef(null);
   const hoverTimer = useRef(null);
@@ -136,9 +136,15 @@ export function TokenUsagePanel({ onConfirm }) {
     setHoveredDate(date);
   }, []);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  const load = useCallback(async (body) => {
-    if (pending.current) return;
-    pending.current = true;
+  const load = useCallback(async function submit(body) {
+    if (pending.current) {
+      if (!body) return;
+      await pending.current;
+      if (!mounted.current) return;
+      return submit(body);
+    }
+    let release;
+    pending.current = new Promise(resolve => { release = resolve; });
     const request = ++generation.current;
     setBusy(true);
     try {
@@ -159,7 +165,7 @@ export function TokenUsagePanel({ onConfirm }) {
     } catch (e) {
       if (body?.action==="price" || body?.action==="reset-price") throw e;
       if (mounted.current && generation.current===request) { mutationError.current=Boolean(body); setError(e.message); } }
-    finally { pending.current=false; if (mounted.current && generation.current===request) setBusy(false); }
+    finally { pending.current=null; release(); if (mounted.current && generation.current===request) setBusy(false); }
   },[]);
   useEffect(() => {
     mounted.current=true;

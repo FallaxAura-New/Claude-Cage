@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { api } from "./api";
 import { RefreshCw } from "lucide-react";
 import { CLAUDE_DESKTOP_UPDATE_CONFIRM } from "./account-desktop-state.mjs";
@@ -8,30 +8,24 @@ import { useTranslation } from "./interface-language.mjs";
 export function EnvironmentVersions({ status, onConfirm }) {
   const tr = useTranslation();
   const [data, setData] = useState(null), [desktop, setDesktop] = useState(null), [error, setError] = useState(""), [loading, setLoading] = useState(false), [starting, setStarting] = useState(false);
+  const readRevision = useRef(0);
   const readDesktop = () => status.vm_running ? api("/claude-desktop").catch(() => null) : Promise.resolve(null);
   const refresh = async () => {
+    const revision = ++readRevision.current;
+    const current = () => revision === readRevision.current;
     setLoading(true);
     try {
       const [versions, desktopState] = await Promise.all([api("/environment/versions"), readDesktop()]);
+      if (!current()) return;
       setData(versions);
       setDesktop(desktopState?.installed ? desktopState : null);
       setError("");
-    } catch (e) { setError(e.message); }
-    finally { setLoading(false); }
+    } catch (e) { if (current()) setError(e.message); }
+    finally { if (current()) setLoading(false); }
   };
   useEffect(() => {
-    let live = true;
-    setLoading(true);
-    Promise.all([api("/environment/versions"), readDesktop()])
-      .then(([next, desktopState]) => {
-        if (!live) return;
-        setData(next);
-        setDesktop(desktopState?.installed ? desktopState : null);
-        setError("");
-      })
-      .catch((e) => { if (live) setError(e.message); })
-      .finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
+    void refresh();
+    return () => { ++readRevision.current; };
   }, [status.vm_running, status.job?.running]);
   const busy = Boolean(status.job?.running) || starting;
   const update = async (tools) => {

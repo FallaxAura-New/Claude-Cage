@@ -18,6 +18,16 @@ spec.loader.exec_module(usage)
 
 
 class UsageTests(unittest.TestCase):
+    def test_orphaned_subagent_transcripts_do_not_count_as_live_usage(self):
+        self.write([self.row('main')])
+        self.write([self.row('old_main')],self.path.with_name('session.orphaned-old.jsonl'))
+        agents=self.path.parent/'session/subagents'
+        self.write([self.row('child')],agents/'agent-child.jsonl')
+        self.write([self.row('old_child')],agents/'agent-child.orphaned-old.jsonl')
+        result=self.collect()
+        self.assertEqual(sum(d['requests'] for d in result['days']),2)
+        self.assertEqual(sum(d['output_tokens'] for d in result['days']),40)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
