@@ -1671,6 +1671,7 @@
   "浏览器实际观测值": "Valeurs réellement observées dans le navigateur",
   "浏览器引擎": "Moteur du navigateur",
   "重新连接环境": "Reconnecter l’environnement",
+  "「{0}」会取消外网暂停，通过检查后才会联网。": "« {0} » lève la suspension de l’accès à Internet. L’accès ne sera autorisé qu’après validation des contrôles.",
   "重新连接会取消外网暂停，通过检查后才会联网。": "La reconnexion lève la suspension de l’accès à Internet. L’accès ne sera autorisé qu’après validation des contrôles.",
   "上次连接失败，现已恢复": "Connexion rétablie après un échec",
   "画面连接失败": "Échec de la connexion à l’affichage",

@@ -148,6 +148,7 @@ code, pre, kbd, samp {
 }
 .safety-summary > div {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 /* Shield, heading and button share the heading's line: the line is as tall as
    the button, and the shield sits 2px low because CJK text does too. */
@@ -157,10 +158,14 @@ code, pre, kbd, samp {
   line-height: 29px;
   margin: 0;
 }
-.safety-summary p {
+.safety-summary p,
+.safety-summary summary {
   font-size: 0.9286rem;
   margin: 5px 0 0;
   line-height: 1.6;
+}
+.safety-summary summary {
+  cursor: pointer;
 }
 .safety-section-heading {
   display: flex;
@@ -3247,6 +3252,15 @@ svg {
   .modal-footer .save-note {
     flex-basis: 100%;
     max-width: 100%;
+  }
+  .safety-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .safety-summary > button {
+    grid-column: 2;
+    justify-self: start;
   }
   .folder-input {
     flex-wrap: wrap;

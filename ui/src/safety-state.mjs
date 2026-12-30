@@ -28,6 +28,26 @@ export function environmentControlLabel(status, tr) {
   }
 }
 
+// usererror.Coded closes the message with this code. Only network_error
+// can append the gate's current retry schedule.
+export function isAttachError(message, retry) {
+  const code = "（代码 environment.control.attach）";
+  return typeof message === "string" &&
+    (message.endsWith(code) || Boolean(retry && message.endsWith(code + "；" + retry)));
+}
+
+// A monitor tick can restore the connection without replacing the last
+// check or reopening the gate. Leave failures of other operations visible.
+export function recoveredAttachJob(status) {
+  const job = status?.job;
+  return Boolean(status?.ready && job && !job.running && !job.canceled &&
+    ["start", "safety", "network-recovery"].includes(job.kind) && isAttachError(job.error));
+}
+
+export function networkPauseNote(status, label, tr) {
+  return status?.network_paused ? tr("「{0}」会取消外网暂停，通过检查后才会联网。", label) : "";
+}
+
 export function networkState(status, now = Date.now()) {
   if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
   const gate = status.safety?.gate;

@@ -110,7 +110,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
-import { environmentControlLabel, networkLabel, networkState, exitStatusLabel } from "./safety-state.mjs";
+import { environmentControlLabel, isAttachError, networkLabel, networkState, exitStatusLabel, recoveredAttachJob } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
@@ -1703,10 +1703,8 @@ function App() {
   }, [current?.id, current?.url, current?.title, current?.incognito, active, rememberActive]);
   // A successful monitor tick leaves the last job intact. Keep its details
   // accessible after recovery, even for a failed probe that wrote no log.
-  const recoveredAttach = status?.ready && !busy && !status.job?.canceled &&
-    ["start", "safety"].includes(status.job?.kind) &&
-    status.job.error?.endsWith("（代码 environment.control.attach）");
-  const outdatedAttachNotice = toast?.includes?.("environment.control.attach") &&
+  const recoveredAttach = !busy && recoveredAttachJob(status);
+  const outdatedAttachNotice = isAttachError(toast) &&
     (busy || !running || status?.ready || status?.job?.canceled);
   useEffect(() => {
     if (!toast) return;

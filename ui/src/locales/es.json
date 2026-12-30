@@ -1671,6 +1671,7 @@
   "浏览器实际观测值": "Valores observados en el navegador",
   "浏览器引擎": "Motor del navegador",
   "重新连接环境": "Reconectar el entorno",
+  "「{0}」会取消外网暂停，通过检查后才会联网。": "Al pulsar «{0}» se cancela la pausa del acceso a Internet. Solo se permitirá el acceso tras superar las comprobaciones.",
   "重新连接会取消外网暂停，通过检查后才会联网。": "Al reconectar se cancela la pausa del acceso a Internet. Solo se permitirá el acceso tras superar las comprobaciones.",
   "上次连接失败，现已恢复": "La conexión falló y ya se ha restablecido",
   "画面连接失败": "No se pudo conectar a la pantalla",
