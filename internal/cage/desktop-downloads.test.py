@@ -238,6 +238,40 @@ class DesktopDownloadsTests(unittest.TestCase):
         next_target.write_bytes(b'new file')
         self.assertEqual(self.wait()['state'], 'saved')
 
+    def test_reveal_after_failed_automatic_export_does_not_prompt_again(self):
+        def full(*args):
+            raise OSError('workspace full')
+        home = self.root / 'home'
+        home.mkdir()
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace), full,
+                                      home_dir=home, watch_user_downloads=True)
+        self.addCleanup(manager.close)
+        path = home / 'Downloads' / 'report.txt'
+        staged = self.root / 'complete'
+        staged.write_bytes(b'complete')
+        staged.rename(path)
+        with manager.state_changed:
+            self.assertTrue(manager.state_changed.wait_for(
+                lambda: manager.snapshot() and manager.snapshot()[0]['state'] == 'failed', timeout=5))
+        failed, = manager.snapshot()
+        self.assertTrue(failed['retryable'])
+        self.assertNotIn('autoPrompt', failed)
+
+        manager.copier = copy.copy_to_workspace
+        blocker = manager.manifest.with_suffix('.tmp')
+        blocker.mkdir()
+        with self.assertRaises(OSError):
+            manager.resolve_open(str(path))
+        self.assertEqual(manager.snapshot(), [failed])
+        blocker.rmdir()
+        result = manager.resolve_open(str(path))
+        saved, = manager.snapshot()
+        self.assertEqual(result['download_id'], failed['id'])
+        self.assertEqual(saved['id'], failed['id'])
+        self.assertIs(saved.get('autoPrompt'), False)
+        self.assertEqual(Path(result['path']).read_bytes(), b'complete')
+        self.assertEqual(list((self.workspace / 'Downloads').iterdir()), [Path(result['path'])])
+
     def test_reveal_reuses_failed_source_even_at_capacity(self):
         def full(*args):
             raise OSError('workspace full')
@@ -299,7 +333,9 @@ class DesktopDownloadsTests(unittest.TestCase):
         for i in range(50):
             self.finished.clear()
             target = Path(self.manager.begin(f'ordinary-{i}'))
-            target.write_bytes(b'saved')
+            completed = self.root / 'complete'
+            completed.write_bytes(b'saved')
+            completed.rename(target)
             self.assertEqual(self.wait()['state'], 'saved')
         pending.unlink()  # This failed record now belongs to ordinary history.
         previous = self.manager.manifest.read_bytes()

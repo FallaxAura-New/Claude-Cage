@@ -305,7 +305,7 @@ class Downloads:
                 existing = self._match_user_record_locked(path, fingerprint)
                 if existing is not None:
                     if existing['state'] == 'failed':
-                        self.retry(existing['id'])
+                        self.retry(existing['id'], auto_prompt=auto_prompt)
                     self._wait_for_item(existing)
                     if existing['state'] == 'saved':
                         return existing
@@ -592,7 +592,7 @@ class Downloads:
                 item['error'] = '无法保存下载记录，请检查客机可用空间'
                 self.state_changed.notify_all()
 
-    def save(self, item):
+    def save(self, item, auto_prompt=True):
         try:
             with self.copy_lock:
                 if item.get('sourcePath'):
@@ -618,12 +618,21 @@ class Downloads:
                 # A successful retry is a new finished event, not old history.
                 self.records.pop(item['id'], None)
                 self.records[item['id']] = item
-                self.persist()
+                # A manual reveal should not also open a Save As dialog.
+                quiet = not auto_prompt and 'autoPrompt' not in item
+                if quiet:
+                    item['autoPrompt'] = False
+                try:
+                    self.persist()
+                except OSError:
+                    if quiet:
+                        del item['autoPrompt']
+                    raise
             # Retain the private source: applications may reuse a SaveFile URI.
         except Exception as error:
             self.failed(item, error)
 
-    def retry(self, key):
+    def retry(self, key, *, auto_prompt=True):
         with self.lock:
             item = self.records.get(key)
             if not item or not self._recoverable(item):
@@ -638,7 +647,7 @@ class Downloads:
                 # if the manifest cannot temporarily be updated.
                 item.update(state='failed', retryable=True)
                 raise
-            threading.Thread(target=self.save, args=(item,), daemon=True).start()
+            threading.Thread(target=self.save, args=(item, auto_prompt), daemon=True).start()
         return {'ok': True}
 
 
