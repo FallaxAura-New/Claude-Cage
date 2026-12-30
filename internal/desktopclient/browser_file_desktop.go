@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
@@ -80,38 +78,11 @@ func ReadSavedDownload(profile, id string) (SavedDownload, error) {
 	}
 	// encoding/json substitutes U+FFFD for invalid text. That can name a
 	// different, existing file. A literal U+FFFD is a valid path character.
-	if len(data) > limit || !utf8.Valid(data) || json.Unmarshal(data, &saved) != nil || !validDownloadSurrogates(data) ||
+	if len(data) > limit || !utf8.Valid(data) || json.Unmarshal(data, &saved) != nil || !validJSONSurrogates(data) ||
 		saved.ID != id || !filepath.IsAbs(saved.Path) || !BrowserDownloadName(saved.Name) {
 		return SavedDownload{}, ErrInvalidSavedDownload
 	}
 	return saved, nil
-}
-
-// Unmarshal has already checked the escape syntax, but accepts lone UTF-16
-// surrogates. Skip escaped backslashes and require each surrogate to pair.
-func validDownloadSurrogates(data []byte) bool {
-	for i := 0; i+6 <= len(data); i++ {
-		if data[i] != '\\' {
-			continue
-		}
-		if data[i+1] != 'u' {
-			i++
-			continue
-		}
-		first, _ := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
-		if !utf16.IsSurrogate(rune(first)) {
-			continue
-		}
-		if i+12 > len(data) || string(data[i+6:i+8]) != "\\u" {
-			return false
-		}
-		second, _ := strconv.ParseUint(string(data[i+8:i+12]), 16, 16)
-		if utf16.DecodeRune(rune(first), rune(second)) == utf8.RuneError {
-			return false
-		}
-		i += 11
-	}
-	return true
 }
 
 func RememberDownload(profile string, saved SavedDownload, firstOnly bool) error {

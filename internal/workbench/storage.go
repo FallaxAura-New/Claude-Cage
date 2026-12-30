@@ -116,6 +116,9 @@ func (s *Server) recoverEnvironmentStorage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.launchRequest(w, r, "storage-recovery", func() error {
+		if err := s.loadWorkbenchPreferences(); err != nil {
+			return s.failStorageRecovery(err)
+		}
 		s.setMessage("正在恢复环境存储并检查数据位置…")
 		if err := cage.RecoverStorage(s.operationContext(), s.profile, nil); err != nil {
 			return s.failStorageRecovery(err)

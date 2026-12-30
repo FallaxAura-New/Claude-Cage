@@ -53,6 +53,30 @@ func environmentWorkspace(profile string) string { return cage.EnvironmentDir(pr
 
 func guestPath(path string) string { return paths.Guest(paths.Host(path)) }
 
+func (s *Server) loadWorkbenchPreferences() error {
+	prefs, err := desktopclient.ReadWorkbenchPreferences(s.profile, newPreferences())
+	if err != nil {
+		return err
+	}
+	if prefs.Keyboard == "" {
+		prefs.Keyboard = defaultKeyboard()
+	}
+	s.mu.Lock()
+	s.preferences = prefs
+	s.mu.Unlock()
+	return nil
+}
+
+// A controller can outlive the file it loaded. Every preferences writer
+// must preserve a damaged or temporarily inaccessible file, even if the
+// directory is writable and an atomic rename would succeed.
+func (s *Server) savePreferences(p Preferences) error {
+	if err := desktopclient.CheckWorkbenchPreferences(s.profile); err != nil {
+		return err
+	}
+	return writePrivate(filepath.Join(s.profile, "workbench.json"), p)
+}
+
 func (s *Server) prepareEnvironment() error {
 	record, err := cage.LoadEnvironmentRecord(s.profile)
 	if err != nil {
@@ -111,7 +135,7 @@ func (s *Server) prepareEnvironment() error {
 			}
 		}
 	}
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), p); err != nil {
+	if err := s.savePreferences(p); err != nil {
 		return err
 	}
 	s.mu.Lock()

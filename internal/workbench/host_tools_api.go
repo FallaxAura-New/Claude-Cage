@@ -413,7 +413,7 @@ func (s *Server) recordHostPluginOn(name string, on bool) error {
 		return nil
 	}
 	next.HostPluginsOff = updated
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err := s.savePreferences(next); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -514,7 +514,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if next != previous {
-		if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+		if err := s.savePreferences(next); err != nil {
 			requestError(w, err)
 			return
 		}
@@ -589,7 +589,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 		if applyErr != nil && next != previous {
 			s.closeHostTools()
-			rollbackErr := writePrivate(filepath.Join(s.profile, "workbench.json"), previous)
+			rollbackErr := s.savePreferences(previous)
 			s.mu.Lock()
 			s.preferences.HostTools, s.preferences.HostPluginsOff = previous.HostTools, previous.HostPluginsOff
 			s.mu.Unlock()
