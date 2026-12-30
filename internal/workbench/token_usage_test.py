@@ -64,6 +64,18 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(by_size[False]["cache_write_1h"], 48)
         self.assertEqual(self.collect(scan=False)["days"], self.collect()["days"])
 
+    def test_later_copy_can_supply_missing_model_for_pricing(self):
+        partial = self.row()
+        del partial["message"]["model"]
+        self.write([partial])
+        self.assertEqual(self.collect()["days"][0]["model"], "unknown")
+
+        self.write([partial, self.row(), partial])
+        day, = self.collect()["days"]
+        self.assertEqual(day["model"], "claude-sonnet-4-6")
+        self.assertEqual(day["requests"], 1)
+        self.assertEqual(self.collect(scan=False)["days"], [day])
+
     def test_streaming_copies_subagents_and_restart_preserve_counters_without_content(self):
         row = self.row()
         partial = self.row()
