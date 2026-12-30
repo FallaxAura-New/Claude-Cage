@@ -64,7 +64,7 @@ func (s *Server) rebindClaudeAccount(parent context.Context, input claudeAccount
 	if !ok {
 		return nil, errClaudeAccessLost
 	}
-	ctx, cancel := context.WithTimeout(parent, claudeAccountProbeTimeout)
+	ctx, cancel := context.WithTimeout(parent, s.claudeAccounts.probeTimeout())
 	stop := context.AfterFunc(epoch, cancel)
 	defer func() { stop(); cancel() }()
 	first, err := s.accountForRoute(input.ID)
