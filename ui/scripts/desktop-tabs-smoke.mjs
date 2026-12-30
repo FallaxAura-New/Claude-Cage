@@ -187,7 +187,16 @@ try {
   await capture("columns");
   const divider = page.locator(".desktop-canvas .terminal-divider").first();
   const before = await pane(0).boundingBox();
-  await divider.press("ArrowRight");
+  // Move to the divider before the account selection's deferred focus runs.
+  // A late canvas focus would send the arrow to the remote desktop instead.
+  await row(1).evaluate(async button => {
+    button.focus();
+    button.click();
+    document.querySelector(".desktop-canvas .terminal-divider").focus();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.ok(await divider.evaluate(node => node === document.activeElement), "account selection stole divider focus");
+  await page.keyboard.press("ArrowRight");
   assert.ok((await pane(0).boundingBox()).width > before.width);
   const grip = await divider.boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + 50);
