@@ -4242,5 +4242,8 @@
   "远程主机配置未能保存，现有文件保持不变": "Habaynta host-yada fog lama kaydin; faylka hadda waa sidiisii",
   "远程主机配置已不存在": "Habaynta host-ka fog ma jirto mar dambe",
   "最多保存 100 台远程主机": "Waxaa la kaydin karaa ugu badnaan 100 host oo fog",
-  "宿主 GPU 加速（自动探测 VirGL / Venus）": "Dardargelinta GPU ee martigeliyaha (VirGL / Venus otomaatig ah)"
+  "宿主 GPU 加速（自动探测 VirGL / Venus）": "Dardargelinta GPU ee martigeliyaha (VirGL / Venus otomaatig ah)",
+  "设为默认账号": "Ka dhig akoonka caadiga ah",
+  "请先授权 Code，再设为默认账号": "Fadlan marka hore oggolow Code ka hor intaadan ka dhigin akoonka caadiga ah",
+  "请先重新登录，再设为默认账号": "Fadlan marka hore dib u soo gal ka hor intaadan ka dhigin akoonka caadiga ah"
 }
