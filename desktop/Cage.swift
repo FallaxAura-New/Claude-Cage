@@ -488,9 +488,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         guard UUID(uuidString: id) != nil else { reply(nil,"下载标识无效"); return }
         fileCommand(["browser-file", "--json", "--connection", connection, operation, id] + (path.map { [$0] } ?? []), reply: reply)
     }
-    private func clipboardText(_ board: NSPasteboard) -> String? {
-        CageSharedClipboard.text(board)
-    }
     private func clipboardCacheCommand(_ action: String, id: String = "", reply: @escaping (Any?, String?) -> Void) {
         guard let data = try? JSONSerialization.data(withJSONObject: ["action": action, "cache_id": id]),
               let request = String(data: data, encoding: .utf8) else { reply(nil,"剪贴板缓存请求无效"); return }
@@ -724,11 +721,23 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         case "clipboardSyncRelease":
             guard let id = body["files"] as? String, UUID(uuidString: id) != nil else { replyHandler(nil,"剪贴板文件标识无效"); return }
             fileCommand(["clipboard-files", "--json", "--connection", body["connection_id"] as? String ?? "local", "release", id], reply: replyHandler)
-        case "clipboardSyncRead":
-            watchClipboardCaches()
+        case "clipboardSyncRead", "clipboardReadContent":
+            let sync = action == "clipboardSyncRead"
+            if sync { watchClipboardCaches() }
             let board = NSPasteboard.general
             let revision = board.changeCount
-            if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly:true]) as? [URL], !urls.isEmpty {
+            guard let content = CageSharedClipboard.read(board, revision: revision) else {
+                if sync { replyHandler(["busy": true], nil) }
+                else { replyHandler(nil, "无法确认本机剪贴板版本，请重新复制。") }
+                return
+            }
+            switch content {
+            case .files(let urls):
+                if !sync {
+                    do { replyHandler(try rememberFiles(urls), nil) }
+                    catch { replyHandler(nil, error.localizedDescription) }
+                    return
+                }
                 if body["defer_files"] as? Bool == true { replyHandler(["revision":revision,"files_pending":true,"count":urls.count],nil); return }
                 let reader = UUID(), generation = clipboardGeneration
                 clipboardReaders[reader] = urls.map(\.path)
@@ -741,13 +750,14 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     payload["revision"] = revision
                     replyHandler(payload,nil)
                 }
-            } else if let text = clipboardText(board) {
-                replyHandler(["revision":revision,"text":text],nil)
-            } else if let image = NSImage(pasteboard:board), let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data:tiff) {
-                guard bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0, bitmap.pixelsWide <= 40_000_000 / bitmap.pixelsHigh,
-                      let png = bitmap.representation(using:.png,properties:[:]), png.count <= 20 * 1024 * 1024 else { replyHandler(nil,"图片不能超过 20 MB 或 4000 万像素"); return }
-                replyHandler(["revision":revision,"png":png.base64EncodedString()],nil)
-            } else { replyHandler(["revision":revision,"text":board.string(forType:.string) ?? ""],nil) }
+            case .text(let text):
+                replyHandler(sync ? ["revision": revision, "text": text] : ["text": text], nil)
+            case .png(let png):
+                let encoded = png.base64EncodedString()
+                replyHandler(sync ? ["revision": revision, "png": encoded] : ["png": encoded], nil)
+            case .imageTooLarge:
+                replyHandler(nil, "图片不能超过 20 MB 或 4000 万像素")
+            }
         case "clipboardSyncWrite":
             watchClipboardCaches()
             let board = NSPasteboard.general
@@ -787,22 +797,6 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
                     write(paths.map { URL(fileURLWithPath:$0) }, cache)
                 }
             } else { write(nil, "") }
-        case "clipboardReadContent":
-            let board = NSPasteboard.general
-            if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-                do { replyHandler(try rememberFiles(urls), nil) }
-                catch { replyHandler(nil, error.localizedDescription) }
-            } else if let text = clipboardText(board) {
-                replyHandler(["text":text],nil)
-            } else if let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
-               let bitmap = NSBitmapImageRep(data: tiff) {
-                guard bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0,
-                      bitmap.pixelsWide <= 40_000_000 / bitmap.pixelsHigh,
-                      let png = bitmap.representation(using: .png, properties: [:]), png.count <= 20 * 1024 * 1024 else {
-                    replyHandler(nil,"图片不能超过 20 MB 或 4000 万像素"); return
-                }
-                replyHandler(["png":png.base64EncodedString()],nil)
-            } else { replyHandler(["text":board.string(forType:.string) ?? ""],nil) }
         case "chooseUploadFiles":
             guard !nativeFilePanelOpen else { replyHandler(nil,"请先完成当前文件窗口"); return }
             let panel = NSOpenPanel()
