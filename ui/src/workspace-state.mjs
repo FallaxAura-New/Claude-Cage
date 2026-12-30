@@ -142,17 +142,19 @@ export function projectGroups(status) {
   return status?.project_groups || (status?.projects || []).map(path => ({ workspace: path, name: projectName(path), folders: [path] }));
 }
 
+export function sharedProjectName(path, tr = formatMessage) {
+  let name;
+  try { name = sessionStorage.getItem(path); }
+  catch { /* The mount is usable without browser storage. */ }
+  return name || tr("本机共享项目");
+}
+
 const projectGroup = (path, groups) =>
   groups.find(item => item.workspace === path || item.folders.includes(path));
 
 // Translate only generated labels. A real folder or project name can be a catalog key.
 export function projectName(path, groups = [], tr = formatMessage) {
-  if (clientMount.test(path)) {
-    let name;
-    try { name = sessionStorage.getItem(path); }
-    catch { /* The mount is usable without browser storage. */ }
-    return name || tr("本机共享项目");
-  }
+  if (clientMount.test(path)) return sharedProjectName(path, tr);
   const group = projectGroup(path, groups);
   if (group?.name) return group.name;
   return folderName(path) || tr("新项目");

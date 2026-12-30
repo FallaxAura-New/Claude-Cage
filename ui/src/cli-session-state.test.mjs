@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { httpErrorMessage } from "./error-message.mjs";
+import { formatMessage } from "./message-catalog.mjs";
 import { archivedSessionMatchesQuery, archivedTargetsMatch, reconcileSessionSnapshot, retainArchivedSelection, startSessionPolling } from "./cli-session-state.mjs";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -129,4 +132,37 @@ test("archived session search matches worktree names while keeping legacy sessio
   assert.deepEqual(sessions.filter(s => archivedSessionMatchesQuery(s, "/repo/app")).map(s => s.id), ["a", "b"]);
   assert.deepEqual(sessions.filter(s => archivedSessionMatchesQuery(s, "旧会话")).map(s => s.id), ["c"]);
   assert.deepEqual(sessions.filter(s => archivedSessionMatchesQuery(s, "   ")).map(s => s.id), ["a", "b", "c"]);
+});
+
+test("re-archiving the same session or restarting the host cancels an older confirmation", () => {
+  const item = { id: "a", workspace: "/sample/app", title: "Review", revision: 3, generation: "one" };
+  const b = { ...item, id: "b" };
+  const selected = new Set([item.id, b.id]);
+  for (const updated of [
+    { ...item, revision: 5 }, // Restored and re-archived between two reads.
+    { ...item, generation: "two" },
+    { ...item, archive_version: "updated" },
+  ]) {
+    assert.equal(archivedTargetsMatch([item], [updated]), false);
+    assert.equal(archivedTargetsMatch([item, b], [b, updated]), false);
+    assert.equal(retainArchivedSelection(selected, [updated, b]), selected);
+    assert.equal(archivedTargetsMatch([b], [updated, b]), true);
+  }
+  assert.equal(archivedTargetsMatch([item, b], [b, { ...item }]), true);
+});
+
+test("archive conflicts from the host are readable in every workbench language", () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const source = read("../../internal/workbench/session_metadata.go");
+  const message = source.match(/errArchiveChanged = errors\.New\("([^"]+)"\)/)?.[1];
+  assert.ok(message);
+  for (const { id } of JSON.parse(read("../../internal/uilocale/languages.json"))) {
+    if (id === "zh-CN") continue;
+    const catalog = JSON.parse(read(`./locales/${id}.json`));
+    const translate = (key, ...args) => formatMessage(catalog[key] ?? key, ...args);
+    assert.ok(catalog[message]?.trim(), id);
+    assert.notEqual(catalog[message], message, id);
+    assert.equal(httpErrorMessage("/cli/sessions/a/purge", 409, message + "\n", "text/plain", "POST", translate),
+      catalog[message], id);
+  }
 });
