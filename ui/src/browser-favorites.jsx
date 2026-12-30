@@ -30,12 +30,20 @@ export function BrowserFavorites({ onOpen }) {
   const returnFocus = useRef();
   const savingRef = useRef(false);
   const state = useRef();
+  const readVersion = useRef(0);
+  const applyData = (next) => {
+    setData(next);
+    setError("");
+    setFolder(current => current === "all" || current === "" || next.folders.some(item => item.id === current) ? current : "all");
+  };
   const load = async () => {
+    const version = ++readVersion.current;
     try {
-      setData(await api("/favorites"));
-      setError("");
+      const next = await api("/favorites");
+      if (version !== readVersion.current) return;
+      applyData(next);
     } catch (e) {
-      setError(e.message);
+      if (version === readVersion.current) setError(e.message);
     }
   };
   state.current = { open, editor };
@@ -76,8 +84,11 @@ export function BrowserFavorites({ onOpen }) {
     };
   }, [open]);
   const mutation = async (body) => {
+    // A read started before or during a save may contain the old catalog.
+    ++readVersion.current;
     const next = await api("/favorites", body);
-    setData(next);
+    ++readVersion.current;
+    applyData(next);
     return next;
   };
   const run = async (operation) => {

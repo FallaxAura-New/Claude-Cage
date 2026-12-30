@@ -94,18 +94,6 @@ export function cleanDisplayURL(raw) {
   }
 }
 
-function canonicalKey(raw) {
-  try {
-    const u = new URL(raw);
-    const host = u.hostname.toLowerCase().replace(/^www\./, "");
-    const port = u.port ? `:${u.port}` : "";
-    const path = u.pathname === "/" && !u.search && !u.hash ? "" : u.pathname.replace(/\/+$/, "");
-    return `${host}${port}${path}${u.search}${u.hash}`;
-  } catch {
-    return String(raw || "").toLowerCase();
-  }
-}
-
 function stripQueryPrefix(raw) {
   return raw.replace(/^https?:\/\//i, "").replace(/^www\./i, "");
 }
@@ -142,10 +130,12 @@ export function looksLikeURLInput(raw, { publicOnly = false } = {}) {
       return null;
     }
   }
-  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^localhost:\d+/i.test(value)) return null;
+  // A dotted hostname followed by a numeric port is not a URI scheme.
+  const hostPort = /^(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d+(?:[/?#]|$)/i.test(value);
+  if (/^[a-z][a-z\d+.-]*:/i.test(value) && !hostPort) return null;
   if (value.includes(".") || (!publicOnly && /^localhost(?::\d+)?(?:\/|$)/i.test(value))) {
     try {
-      const scheme = /^localhost|^127\./i.test(value) ? "http://" : "https://";
+      const scheme = /^(?:localhost(?:[:/?#]|$)|127\.)/i.test(value) ? "http://" : "https://";
       const u = new URL(scheme + value);
       return isValidSuggestionURL(u.href, { publicOnly }) ? u.href : null;
     } catch {
@@ -179,7 +169,8 @@ export function buildAddressSuggestions({
 
   const merged = new Map();
   const consider = (candidate) => {
-    const key = candidate.kind === "tab" ? `tab:${candidate.tabId}` : canonicalKey(candidate.url);
+    // Normalize host and default port, keeping the scheme, www and trailing slash.
+    const key = candidate.kind === "tab" ? `tab:${candidate.tabId}` : new URL(candidate.url).href;
     const existing = merged.get(key);
     if (!existing) {
       merged.set(key, candidate);
@@ -269,13 +260,14 @@ export function buildAddressSuggestions({
     });
   }
 
-  const ranked = [...merged.values()].sort((a, b) => b.score - a.score);
   const results = [];
   const directURL = looksLikeURLInput(trimmed, { publicOnly });
   if (directURL) {
-    const directKey = canonicalKey(directURL);
-    const existingIndex = ranked.findIndex(item => item.kind !== "tab" && canonicalKey(item.url) === directKey);
-    if (existingIndex === -1) {
+    // Even a lower-ranked history entry must take precedence on an exact match.
+    if (merged.has(directURL)) {
+      results.push(merged.get(directURL));
+      merged.delete(directURL);
+    } else {
       results.push({
         id: `url:${directURL}`,
         kind: "url",
@@ -288,6 +280,7 @@ export function buildAddressSuggestions({
     }
   }
 
+  const ranked = [...merged.values()].sort((a, b) => b.score - a.score);
   const maxPrimary = allowSearch && !directURL ? Math.max(1, limit - 1) : limit;
   for (const item of ranked) {
     if (results.length >= maxPrimary) break;
@@ -306,7 +299,10 @@ export function buildAddressSuggestions({
     });
   }
 
-  return results.slice(0, limit);
+  // Shortened labels can hide a difference in protocol or hostname.
+  const visible = results.slice(0, limit);
+  return visible.map(item => visible.some(other => other.displayURL === item.displayURL && other.url !== item.url)
+    ? {...item, displayURL: item.url} : item);
 }
 
 export function findInlineCompletion(query, suggestions) {

@@ -66,8 +66,9 @@ function AddressBar({frame, goToAddress, onNotice}) {
     });
   }, [focused, address, draft, favorites, history]);
 
-  const openURL = async (href, rawToMatch = null) => {
+  const openURL = async href => {
     if (submission.current) return;
+    const submitted = inputRef.current?.value;
     submission.current = true;
     setSubmitting(true);
     setFocused(false);
@@ -75,7 +76,7 @@ function AddressBar({frame, goToAddress, onNotice}) {
     onNotice("");
     try {
       const opened = await goToAddress(href);
-      if (opened && (rawToMatch === null || inputRef.current?.value.trim() === rawToMatch)) {
+      if (opened && inputRef.current?.value === submitted) {
         inputRef.current?.blur();
         setAddress(null);
       }
@@ -101,7 +102,7 @@ function AddressBar({frame, goToAddress, onNotice}) {
       setInvalid(true); onNotice(mobileText("请输入有效的 HTTP 或 HTTPS 网址。"));
       return;
     }
-    await openURL(url.href, raw);
+    await openURL(url.href);
   };
 
   return <div className="remote-address-wrap" ref={wrapRef}>
@@ -149,7 +150,10 @@ function RemoteKeyboard({frame, busy, send, onClose}) {
   const insert = async event => {
     event.preventDefault();
     if (!draft || !frame.focus || busy || new TextEncoder().encode(draft).length > 8192) return;
-    if (await send({type: "text", focus: frame.focus, text: draft}, frame)) setDraft("");
+    if (await send({type: "text", focus: frame.focus, text: draft}, frame)) {
+      // The user can keep editing while the previous write awaits a receipt.
+      setDraft(current => current === draft ? "" : current);
+    }
   };
   const tooLong = new TextEncoder().encode(draft).length > 8192;
   return <form className="remote-keyboard" onSubmit={insert}>
@@ -327,7 +331,10 @@ export function RemoteDisplay({visible, covered, onBack, onReopen, id, tool, sta
         if (photoAbort.current === controller) setPhotoUpload(next);
       },
     });
-    if (photoAbort.current === controller) photoAbort.current = null;
+    // An aborted batch may finish after a new selection or a session switch.
+    // Only its current owner may clear progress or refresh the display.
+    if (photoAbort.current !== controller) return;
+    photoAbort.current = null;
     if (result.completed > 0) controls.current?.nudge?.();
     if (!result.error) setPhotoUpload(null);
   };

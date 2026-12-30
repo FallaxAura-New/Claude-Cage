@@ -40,3 +40,31 @@ test("mobile transport preserves actionable 423 account guidance and normalizes 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a failed mobile session submission reports the write operation, not a read", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    let method;
+    globalThis.fetch = async (_path, options) => {
+      method = options.method;
+      throw new Error("connection lost");
+    };
+    await assert.rejects(() => request("/sessions/example/messages", {body:{text:"hello"}}),
+      error => {
+        assert.match(error.message, /提交会话操作失败/);
+        assert.match(error.message, /核对结果再重试/);
+        return true;
+      });
+    assert.equal(method, "POST");
+    globalThis.fetch = async () => new Response("", {status:503});
+    await assert.rejects(() => request("/sessions/example/messages"), /读取会话消息失败/);
+    await assert.rejects(() => request("/sessions/example/messages", {body:{text:"hello"}}),
+      error => {
+        assert.equal(error.status, 503);
+        assert.match(error.message, /提交会话操作失败/);
+        return true;
+      });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
