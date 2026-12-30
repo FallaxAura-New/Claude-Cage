@@ -148,6 +148,7 @@ code, pre, kbd, samp {
 }
 .safety-summary > div {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 /* Shield, heading and button share the heading's line: the line is as tall as
    the button, and the shield sits 2px low because CJK text does too. */
@@ -157,10 +158,14 @@ code, pre, kbd, samp {
   line-height: 29px;
   margin: 0;
 }
-.safety-summary p {
+.safety-summary p,
+.safety-summary summary {
   font-size: 0.9286rem;
   margin: 5px 0 0;
   line-height: 1.6;
+}
+.safety-summary summary {
+  cursor: pointer;
 }
 .safety-section-heading {
   display: flex;
@@ -759,6 +764,36 @@ button.large {
   font-size: 0.9286rem;
   color: var(--ink);
   margin: 0 0 20px;
+}
+.browser-recovery {
+  padding: 20px;
+  text-align: center;
+  justify-content: safe center;
+  overflow: auto;
+}
+[data-control-failure] .welcome {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-control-failure] .welcome-subtitle,
+.browser-recovery p {
+  max-width: 36rem;
+  line-height: 1.65;
+  text-wrap: balance;
+}
+[data-control-failure] .start-project-row {
+  flex-wrap: wrap;
+}
+[data-control-failure] .status-bar > button:first-of-type {
+  min-width: 0;
+}
+[data-control-failure] .status-bar > button:first-of-type span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container status-bar (max-width: 36rem) {
+  [data-control-failure] .status-latency {
+    display: none;
+  }
 }
 .status-bar {
   height: 27px;
@@ -3322,6 +3357,15 @@ svg {
   .modal-footer .save-note {
     flex-basis: 100%;
     max-width: 100%;
+  }
+  .safety-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .safety-summary > button {
+    grid-column: 2;
+    justify-self: start;
   }
   .folder-input {
     flex-wrap: wrap;

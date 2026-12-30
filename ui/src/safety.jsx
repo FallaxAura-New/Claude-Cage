@@ -14,7 +14,7 @@ import {
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
-import { canRepairShare, networkLabel, networkState, reportForSharing } from "./safety-state.mjs";
+import { canRepairShare, isAttachError, networkLabel, networkPauseNote, networkState, reportForSharing } from "./safety-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -48,20 +48,27 @@ export function interruptionReason(interruption, tr) {
     : tr("首次关闭原因未记录");
 }
 
-function InterruptionDetails({ interruption, status, tr }) {
+function CheckMessage({ message, status, tr }) {
+  const text = <p>{localizeBackendMessage(message, tr)}</p>;
+  return status.ready && isAttachError(message)
+    ? <details><summary>{tr("上次连接失败，现已恢复")}</summary>{text}</details>
+    : text;
+}
+
+function InterruptionDetails({ interruption, status, gateReason, tr }) {
   const formatTime = value => new Date(value).toLocaleString(activeInterfaceLanguage());
   return <>
     <p>{interruption.closed_at && <time dateTime={interruption.closed_at}>{formatTime(interruption.closed_at)} · </time>}{interruptionReason(interruption, tr)}</p>
-    {interruption.last_error && <p>
-      {tr("最近一次检查结果")}{interruption.last_checked_at && <> · <time dateTime={interruption.last_checked_at}>{formatTime(interruption.last_checked_at)}</time></>}
-      <br />{localizeBackendMessage(interruption.last_error, tr)}
-    </p>}
+    {interruption.last_error && <>
+      <p>{tr("最近一次检查结果")}{interruption.last_checked_at && <> · <time dateTime={interruption.last_checked_at}>{formatTime(interruption.last_checked_at)}</time></>}</p>
+      <CheckMessage message={interruption.last_error} status={status} tr={tr} />
+    </>}
     {interruption.last_probe && <p>
       {interruption.last_probe_at && <time dateTime={interruption.last_probe_at}>{formatTime(interruption.last_probe_at)} · </time>}
       {localizeBackendMessage(interruption.last_probe, tr)}
     </p>}
-    {!interruption.reason && !interruption.last_error && status.safety?.gate?.reason &&
-      <p>{localizeBackendMessage(status.safety.gate.reason, tr)}</p>}
+    {!interruption.reason && !interruption.last_error && gateReason &&
+      <p>{localizeBackendMessage(gateReason, tr)}</p>}
     {status.job?.running ? <p>{localizeBackendMessage(status.job.message, tr)}</p>
       : interruption.next ? <p>{tr("下次重检：{0}", formatTime(interruption.next))}</p>
         : interruption.recovery_status && <p>{localizeBackendMessage(interruption.recovery_status, tr)}</p>}
@@ -70,12 +77,14 @@ function InterruptionDetails({ interruption, status, tr }) {
 
 export function environmentCheck(status, tr, onConfirm) {
   const canRecheck = Boolean(status?.ready && status.safety?.gate);
+  const label = canRecheck ? tr("重新检测") : status?.vm_running ? tr("重启并检查") : tr("启动并检查");
+  const pauseNote = networkPauseNote(status, label, tr);
   return {
-    label: canRecheck ? tr("重新检测") : status?.vm_running ? tr("重启并检查") : tr("启动并检查"),
+    label, pauseNote,
     run: async () => {
       if (status.vm_running && !canRecheck && !(await onConfirm({
         title: status.safety?.gate ? tr("重启并检查") : tr("重启环境并加载检测组件？"),
-        body: tr("当前终端会话将结束。请先保存文件，浏览器登录与项目文件会保留。"),
+        body: [tr("当前终端会话将结束。请先保存文件，浏览器登录与项目文件会保留。"), pauseNote].filter(Boolean).join(" "),
         confirm: tr("重启并检查"),
       }))) return;
       return api(canRecheck ? "/safety/check" : "/start", {});
@@ -85,6 +94,7 @@ export function environmentCheck(status, tr, onConfirm) {
 
 export function SafetyPanel({
   status,
+  controlLabel,
   onClose,
   onSettings,
   onOpenPage,
@@ -99,16 +109,19 @@ export function SafetyPanel({
   const busy = Boolean(status.job?.running),
     online = network.mode === "open",
     retryPending = network.mode === "closed" && !status.network_paused && status.network_interruption?.recovery_status;
+  const check = environmentCheck(status, tr, onConfirm);
+  // This saved reason can outlive both the connection and the pause.
+  const gateReason = safety.gate?.reason === "已手动暂停外网；离线终端和文件仍可使用"
+    ? "" : safety.gate?.reason;
   const summary = busy ? status.job.message : status.network_error || (network.dnsUnavailable
     ? [tr("设置"), tr("网络与代理"), tr("测试加密 DNS")].join(" → ")
     : online
     ? tr("关键检查已通过，后台继续核对出口规则与环境配置。")
-    : safety.error || safety.gate?.reason || tr("完成关键检查后，才允许连接外部网站。"));
+    : safety.error || gateReason || (check.pauseNote ? "" : tr("完成关键检查后，才允许连接外部网站。")));
   const passed =
     report?.checks?.filter((c) => c.critical && c.state === "passed").length ||
     0;
   const total = report?.checks?.filter((c) => c.critical).length || 0;
-  const check = environmentCheck(status, tr, onConfirm);
   const run = async () => {
     setError("");
     try {
@@ -153,7 +166,7 @@ export function SafetyPanel({
       footer={
         <>
           <span className="save-note">
-            {busy ? localizeBackendMessage(status.job.message, tr) : tr("外网关闭时，离线终端和文件仍可使用")}
+            {busy ? localizeBackendMessage(status.job.message, tr) : controlLabel || tr("外网关闭时，离线终端和文件仍可使用")}
           </span>
           {(online || network.mode === "checking" || retryPending) && (
             <button onClick={pause}>
@@ -192,8 +205,9 @@ export function SafetyPanel({
           <div>
             <h3>{networkLabel(network, tr)}</h3>
             {status.network_interruption && (network.mode === "closed" || network.mode === "checking") && !status.network_paused
-              ? <InterruptionDetails interruption={status.network_interruption} status={status} tr={tr} />
-              : <p>{localizeBackendMessage(summary, tr)}</p>}
+              ? <InterruptionDetails interruption={status.network_interruption} status={status} gateReason={gateReason} tr={tr} />
+              : summary && <CheckMessage message={summary} status={status} tr={tr} />}
+            {!busy && check.pauseNote && <p>{check.pauseNote}</p>}
           </div>
           <button className="text-button" onClick={() => onSettings("network")}>
             <Settings size={15} />

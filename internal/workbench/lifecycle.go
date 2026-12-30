@@ -88,6 +88,7 @@ func (s *Server) startMonitors() {
 func (s *Server) beginClose() {
 	s.mu.Lock()
 	s.closing = true
+	s.guestControlFailure = ""
 	s.recovery = networkRecovery{}
 	s.lifetimeContextLocked()
 	s.lifeCancel()

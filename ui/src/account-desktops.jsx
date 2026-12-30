@@ -656,7 +656,7 @@ function DesktopPreview({ model, size }) {
 // DesktopPane shows one Desktop instance's display. A plugin's desktop
 // application uses it too, with its own address and labels.
 export function DesktopPane({
-  account, isBrowser,
+  account, isBrowser, environmentFailure,
   claudeDesktop = false,
   path: instancePath = entry(account.id),
   model, bounds,
@@ -691,7 +691,7 @@ export function DesktopPane({
   clipboardVisibleRef.current = clipboardState.pollingVisible;
   const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback });
   current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(null);
   useEffect(() => {
     if (!isBrowser || !focused || !screenVisible) return;
     const command = event => {
@@ -775,13 +775,13 @@ export function DesktopPane({
       reconnectTimer;
     const valid = () => live && current.current.visible;
     setConnected(false);
-    setMessage("正在连接…");
+    setMessage({ phase: "credentials", text: "正在连接…" });
     setSizeError(false);
     const path = instancePath;
-    const scheduleRetry = (text) => {
+    const scheduleRetry = (text, ambiguousDesktopState) => {
       if (!live) return;
       setConnected(false);
-      setMessage(text);
+      setMessage({ phase: "failed", text, ambiguousDesktopState });
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(
         () => retry((v) => v + 1),
@@ -826,11 +826,11 @@ export function DesktopPane({
           frameFallback.current = null;
           failures.current = 0;
           setConnected(true);
-          setMessage("");
+          setMessage(null);
         });
         client.addEventListener("connect", () => {
           if (!live) return;
-          setMessage("正在连接画面");
+          setMessage({ phase: "frame", text: "正在连接画面" });
           stopSizing();
           // A session started by an earlier version keeps 96 DPI and reports
           // display_scale 1: its pane is sized in CSS pixels as before.
@@ -936,7 +936,7 @@ export function DesktopPane({
         });
       })
       .catch((e) => {
-        scheduleRetry(e.message || "画面连接失败");
+        scheduleRetry(e.message || "画面连接失败", e.ambiguousDesktopState);
       });
     return () => {
       live = false;
@@ -952,6 +952,7 @@ export function DesktopPane({
       rfb.current = null;
     };
   }, [account.id, account.generation, account.browser_profile, account.browser_only, streamWanted, attempt, instancePath, claudeDesktop]);
+  const showFailure = isBrowser && environmentFailure && message?.phase === "failed";
   return (
     <DesktopFrame account={account} model={model} bounds={bounds} background={background}
       focused={focused} onFocus={onFocus}>
@@ -961,9 +962,13 @@ export function DesktopPane({
       )}
       {message && (
         <div className="account-desktop-message" role="status">
-          {localizeBackendMessage(message, tr)}{" "}
-          {message !== "正在连接…" && (
-            <button onClick={() => retry(attempt + 1)}>{tr("重新连接")}</button>
+          {showFailure && <>
+            <strong>{environmentFailure.label}</strong>
+            <div>{environmentFailure.hint}</div>
+          </>}
+          {showFailure && message.ambiguousDesktopState ? tr("画面连接失败") : localizeBackendMessage(message.text, tr)}{" "}
+          {message.phase !== "credentials" && (
+            <button onClick={() => retry(attempt + 1)}>{showFailure ? tr("重新连接画面") : tr("重新连接")}</button>
           )}
         </div>
       )}
@@ -1009,6 +1014,7 @@ export function useRecentDisplays(key) {
 export const DesktopPanes = forwardRef(function DesktopPanes(
   {
     model,
+    environmentFailure,
     ready = true,
     visible,
     windowVisible = true,
@@ -1128,6 +1134,7 @@ export const DesktopPanes = forwardRef(function DesktopPanes(
               key={a.browser_profile ? accountDisplayKey(a) : a.id}
               {...frame}
               isBrowser={model.isBrowser(a)}
+              environmentFailure={environmentFailure}
               claudeDesktop={!a.browser_only}
               ready={ready && !(desktopUpdating && !a.browser_only)}
               visible={visible && !hidden}

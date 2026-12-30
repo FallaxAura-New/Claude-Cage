@@ -65,8 +65,9 @@ func (s *Server) restartGuestBrowser(ctx context.Context) error {
 // failed for a reason other than the browser: the check reports that itself.
 func recoverBrowserControl(ctx context.Context, attach func() error, restart func(context.Context) error, notify func(string)) error {
 	err := waitBrowserControl(ctx, attach, browserControlGrace)
-	if usererror.Code(err) == "environment.control.attach" {
-		return err // attach already tried a fresh connection before recording this failure.
+	// If attach returned cancellation or a snapshot error, report it before checking.
+	if errors.Is(err, context.Canceled) || usererror.Code(err) == "environment.control.attach" {
+		return err
 	}
 	if !errors.As(err, new(browserControlError)) {
 		return nil

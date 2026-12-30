@@ -16,7 +16,7 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
     beforeNavigate: async (page, state) => {
       state.account.guest_system = "debian-13";
       Object.assign(state.status, { guest_system: "debian-13", ready: true, vm_running: true,
-        job: { id: "proxy-1", kind: "proxy", running: false, error: restartMessage },
+        network_paused: true, job: { id: "proxy-1", kind: "proxy", running: false, error: restartMessage },
         safety: { error: restartMessage, gate: { mode: "closed" } } });
       await page.route("**/api/status", route => disconnected
         ? route.fulfill({ status: 503, contentType: "text/plain; charset=utf-8", body: "测试：停止后连接中断" })
@@ -34,7 +34,7 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
         assert.equal(state.status.job.running, false);
         assert.ok(!state.status.job.error);
         starts++;
-        Object.assign(state.status, { ready: true, vm_running: true, safety: { gate: { mode: "closed" } },
+        Object.assign(state.status, { ready: true, vm_running: true, network_paused: false, safety: { gate: { mode: "closed" } },
           job: { id: `start-${starts}`, kind: "start", running: true, message: "正在启动并检查环境" } });
         // The backend accepted the start, but its response did not reach the UI.
         return route.fulfill({ status: 502, contentType: "text/plain; charset=utf-8", body: "启动请求的响应传输中断" });
@@ -58,7 +58,7 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
     if (evidence) await page.screenshot({ path: `${evidence}/environment-restart.png`, fullPage: true });
 
     await restart().click();
-    await page.getByRole("dialog").getByText(/请先保存文件/).waitFor();
+    await page.getByRole("dialog").getByText(/请先保存文件.*「重启并检查」会取消外网暂停/).waitFor();
     await confirm("取消");
     assert.equal(stops + starts, 0, "cancel must not stop the environment");
 
@@ -101,6 +101,48 @@ if (evidence) await fs.mkdir(evidence, { recursive: true });
   } finally { await f.browser.close(); }
 }
 
+// A monitor can reconnect the guest without replacing the last failed job.
+{
+  const error = "连接环境控制通道失败：请重新连接。（代码 environment.control.attach）";
+  const { page, state, browser, errors } = await createWorkbench({
+    initialization: { required: true, tracked: true, started: true },
+    beforeNavigate(page, state) {
+      state.account.guest_system = "debian-13";
+      Object.assign(state.status, { ready: true, vm_running: true,
+        job: { kind: "safety", running: false, error },
+        safety: { gate: { mode: "open", until: new Date(Date.now() - 60000).toISOString() } } });
+    },
+  });
+  try {
+    const enter = page.getByRole("button", { name: "进入工作台", exact: true });
+    await page.getByRole("button", { name: "运行网络与隔离检查" }).waitFor();
+    assert.equal(await enter.count(), 0, "expired evidence must not allow entry");
+    state.status.network_paused = true;
+    state.status.network_open = false;
+    state.status.safety.gate.until = new Date(Date.now() + 60000).toISOString();
+    await page.getByText(/运行网络与隔离检查.*取消外网暂停/).waitFor();
+    assert.equal(await enter.count(), 0, "a lease cannot override the current pause");
+    // Both install actions lead to /start, distinct from the network check.
+    state.status.ready = false;
+    await page.getByText(/「继续安装」会取消外网暂停/).waitFor();
+    state.status.ready = true;
+    state.status.job.error = "";
+    await page.getByText(/「重新启动并检查」会取消外网暂停/).waitFor();
+    await page.getByText(/「运行网络与隔离检查」会取消外网暂停/).waitFor();
+    Object.assign(state.status, { network_paused: false, network_open: true });
+    state.status.job.error = "代理节点检查失败";
+    await page.getByRole("alert").filter({ hasText: "代理节点检查失败" }).waitFor();
+    assert.equal(await enter.count(), 0, "unrelated failures still apply");
+    state.status.job.error = error;
+    await enter.waitFor();
+    assert.equal(await page.getByRole("button", { name: "继续安装", exact: true }).count(), 0);
+    await enter.click();
+    await page.getByRole("complementary", { name: "项目与终端" }).waitFor();
+    assert.ok(!state.requests.some(r => ["/start", "/safety/check"].includes(r.path)));
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+}
+
 for (const platform of ["darwin", "windows", "linux"]) {
   // Every host installs the same system; there is nothing to choose.
   const system = "debian-13";
@@ -128,6 +170,7 @@ for (const platform of ["darwin", "windows", "linux"]) {
       await page.route("**/api/environment/guest-systems", route => route.fulfill({ json: { fresh: true, available: false } }));
       await page.route("**/api/start", route => {
         starts++;
+        state.status.network_paused = false;
         const submitted = route.request().postDataJSON();
         assert.equal(submitted.guest_system, system);
         assert.deepEqual(Object.keys(submitted).filter(key => key !== "guest_system" && key !== "guest_profile"), []);
@@ -185,8 +228,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await page.reload();
     await page.getByRole("alert").filter({ hasText: preflightError }).waitFor();
     assert.equal(await mirrorHelp.count(), 0, "a proxy preflight failure must not show image download troubleshooting");
+    state.status.network_paused = true;
     state.status.job = failedDownload;
     await progress.getByRole("alert").waitFor();
+    await progress.getByText(/「继续安装」会取消外网暂停/).waitFor();
     await progress.getByRole("button", { name: "继续安装", exact: true }).click();
     await progress.getByRole("progressbar").waitFor();
     assert.equal(starts, 2);

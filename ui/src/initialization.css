@@ -60,6 +60,7 @@
 .initialization-ready svg { color: var(--success); }
 .initialization-ready h2 { margin: 12px 0; font-size: 20px; }
 .initialization-ready p, .initialization-network { color: var(--muted); font-size: 14px; }
+.initialization-network > button, .initialization-notice > button.primary { max-width: 100%; white-space: normal; }
 @keyframes initialization-enter { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 @media (max-width: 600px) { .initialization-brand { padding: 18px 20px; } .initialization-content { width: calc(100% - 40px); margin-top: 20px; } .initialization-steps { gap: 12px; flex-wrap: wrap; font-size: 13px; margin-bottom: 26px; } .initialization h1 { font-size: 25px; } .initialization .guest-system-picker { grid-template-columns: 1fr; } .initialization .storage-actions { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .initialization-content, .initialization-stage { animation: none; } .initialization button { transition: none; } }
