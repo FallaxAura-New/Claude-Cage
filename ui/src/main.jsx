@@ -110,7 +110,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
-import { networkLabel, networkState, exitStatusLabel } from "./safety-state.mjs";
+import { environmentControlLabel, networkLabel, networkState, exitStatusLabel } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
@@ -617,7 +617,13 @@ function App() {
     ? { mode: "unknown", label: "外网状态待确认" }
     : networkState(status);
   const networkWait = exitStatusLabel(status);
-  const runtimeLabel = tr(connectionError
+  const controlLabel = connectionError || isRemoteClient() ? "" : environmentControlLabel(status, tr);
+  const controlHint = controlLabel && tr("若重试仍失败，请在设置中导出诊断包，保存工作后再重启环境。重启会中断终端和任务。");
+  const reconnectLabel = controlLabel ? tr("重新连接环境") : tr("恢复浏览器");
+  const reconnectHint = controlLabel && status.network_paused
+    ? `${tr("重新连接会取消外网暂停，通过检查后才会联网。")} ${controlHint}`
+    : controlHint;
+  const runtimeLabel = controlLabel || tr(connectionError
     ? "连接中断"
     : busy
       ? network.mode === "checking" || status?.job?.kind === "safety"
@@ -1695,11 +1701,22 @@ function App() {
   useEffect(() => {
     if (current && !current.incognito) rememberActive(active);
   }, [current?.id, current?.url, current?.title, current?.incognito, active, rememberActive]);
+  // A successful monitor tick leaves the last job intact. Keep its details
+  // accessible after recovery, even for a failed probe that wrote no log.
+  const recoveredAttach = status?.ready && !busy && !status.job?.canceled &&
+    ["start", "safety"].includes(status.job?.kind) &&
+    status.job.error?.endsWith("（代码 environment.control.attach）");
+  const outdatedAttachNotice = toast?.includes?.("environment.control.attach") &&
+    (busy || !running || status?.ready || status?.job?.canceled);
   useEffect(() => {
     if (!toast) return;
+    if (outdatedAttachNotice) {
+      setToast("");
+      return;
+    }
     const timer = setTimeout(() => setToast(""), 4500);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [toast, outdatedAttachNotice]);
   useEffect(() => {
     if (!tailnetLogin) return;
     if (!status?.ready || managementPage || showHome || !desktopOpen || activeDesktopID !== tailnetLogin.displayID) {
@@ -2369,6 +2386,7 @@ function App() {
         className={`workbench-shell ${sidebarResizing ? "sidebar-resizing" : ""}`}
         style={sidebarWidth === DEFAULT_SIDEBAR_WIDTH ? undefined : { "--sidebar-width": `${shownSidebarWidth}px` }}
         inert={settingsOpen || undefined}
+        data-control-failure={controlLabel ? true : undefined}
       >
         {!sidebarCollapsed && (
           <>
@@ -2572,6 +2590,7 @@ function App() {
               ref={accountDesktopControl}
               defaultControl={remote}
               model={accountDesktops}
+              environmentFailure={controlLabel && { label: controlLabel, hint: controlHint }}
               ready={Boolean(status.ready)}
               visible={desktopOpen && !settingsOpen && !managementPage}
               windowVisible={windowVisible}
@@ -2618,10 +2637,14 @@ function App() {
                         systemClipboard={browser.capabilities?.systemClipboard !== false}
                         tabId={liveBrowser?.id} onStatus={notify}
                         onFallback={(text, message) => setTransfer({ text, message })} />}
-                      {!status.ready && <div className="view-overlay">
-                        <RefreshCw /><h3>{tr("浏览器连接暂时不可用")}</h3>
-                        <p>{tr("环境和终端仍可运行；恢复浏览器不会停止现有终端。")}</p>
-                        <button className="primary" disabled={busy} onClick={() => startEnvironment({})}>{tr("恢复浏览器")}</button>
+                      {!status.ready && <div className="view-overlay browser-recovery" role="status">
+                        <RefreshCw /><h3>{busy
+                          ? localizeBackendMessage(status.job.message, tr) || runtimeLabel
+                          : controlLabel || tr("浏览器连接暂时不可用")}</h3>
+                        {!busy && <p>{reconnectHint || tr("环境和终端仍可运行；恢复浏览器不会停止现有终端。")}</p>}
+                        <button className="primary" disabled={busy} onClick={() => startEnvironment({})}>
+                          {busy ? tr("正在处理…") : reconnectLabel}
+                        </button>
                       </div>}
                       {status.ready && !splitReady && <div className="view-overlay">{tr("正在调整浏览器布局…")}</div>}
                     </div>
@@ -2690,7 +2713,7 @@ function App() {
                           : tr("正在准备 Cage 环境")
                       : running
                         ? !status.ready
-                          ? tr("Cage 环境正在连接")
+                          ? controlLabel || tr("Cage 环境正在连接")
                           : tr("Cage 环境已就绪")
                         : setupProxy
                           ? tr("为 Claude 准备独立工作区")
@@ -2705,7 +2728,7 @@ function App() {
                       <SafetyMessage message={busy
                         ? localizeBackendMessage(status.job.message, tr)
                         : !status.ready
-                          ? status.environment_update_error || "浏览器连接尚未就绪，可以恢复连接或继续使用终端。"
+                          ? status.environment_update_error || reconnectHint || "浏览器连接尚未就绪，可以恢复连接或继续使用终端。"
                           : status.network_interruption && !status.network_paused
                             ? interruptionReason(status.network_interruption, tr)
                             : tr("{0}。终端与本地文件仍可使用。", networkLabel(network, tr))} />
@@ -2788,7 +2811,7 @@ function App() {
                               ? tr("配置网络与代理")
                               : guestSystem?.pending ? tr("继续安装") : tr("启动 Cage 环境")
                             : !status.ready
-                              ? tr("恢复浏览器")
+                              ? reconnectLabel
                               : !workspace
                                 ? tr("打开项目")
                                 : tr("新建终端")}
@@ -2801,7 +2824,7 @@ function App() {
                   {status.project_error && (
                     <div className="start-error" role="alert">
                       <strong>{tr("部分项目文件夹尚未连接")}</strong>
-                      <p>{tr("环境和浏览器可继续使用。")}</p>
+                      {!controlLabel && <p>{tr("环境和浏览器可继续使用。")}</p>}
                       {status.project_errors?.length ? (
                         <ul className="project-connection-errors">
                           {status.project_errors.map(({ path, message, recovery }) => (
@@ -2838,7 +2861,7 @@ function App() {
                       )}
                     </div>
                   )}
-                  {!storageRecovery && !setupProgress && status.job?.error && (
+                  {!storageRecovery && !setupProgress && status.job?.error && !recoveredAttach && (
                     <div className="start-error" role="alert">
                       <strong>{status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成")}</strong>
                       <p><SafetyMessage message={status.job.error} /></p>
@@ -2855,7 +2878,7 @@ function App() {
                       )}
                     </div>
                   )}
-                  {!setupProgress && status.job?.log && (busy || Boolean(status.job?.error) || !running || !status.ready) && (
+                  {!setupProgress && (recoveredAttach || (status.job?.log && (busy || status.job.error || !running || !status.ready))) && (
                     <button
                       className="text-button details-link"
                       onClick={() => setDetails(true)}
@@ -2926,7 +2949,7 @@ function App() {
                     : running
                       ? status.ready
                         ? isRemoteClient() ? "文件保存在云端" : ""
-                        : "环境运行中 · 浏览器待恢复"
+                        : controlLabel || "环境运行中 · 浏览器待恢复"
                       : "")} />
               </span>
               {status.job?.log && (
@@ -3165,7 +3188,7 @@ function App() {
         </Modal>
       )}
       {details && (
-        <Modal title={tr("操作详情")} wide onClose={() => setDetails(false)}>
+        <Modal title={recoveredAttach ? tr("上次连接失败，现已恢复") : tr("操作详情")} wide onClose={() => setDetails(false)}>
           <div className="modal-body">
             <p><SafetyMessage message={status.job.message} /></p>
             {status.job.error && (
@@ -3177,6 +3200,7 @@ function App() {
       )}
       {safetyOpen && (
         <SafetyPanel
+          controlLabel={controlLabel}
           status={
             connectionError
               ? {

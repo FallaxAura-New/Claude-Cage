@@ -151,6 +151,9 @@ func (s *Server) attach() error {
 			return errors.New("容器网络与文件连接尚未就绪，请重试启动")
 		}
 	} else if !s.vmRunning() {
+		s.mu.Lock()
+		s.guestControlFailure = ""
+		s.mu.Unlock()
 		return errors.New("环境尚未启动")
 	}
 	snapshot := guestConnectionSnapshot
@@ -168,26 +171,40 @@ func (s *Server) attach() error {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ctx.Err()
 		}
-		s.mu.Lock()
-		s.ready = false
-		s.mu.Unlock()
 		probe := classifyGuestProbeError(ctx, err)
 		reason := usererror.Reason(err)
+		failure := probe.kind
 		switch probe.kind {
 		case "timeout":
 			reason = "读取环境连接信息超时"
 		case "transport":
 			reason = "与环境的 SSH 连接中断（退出码 255）"
 		default:
+			failure = ""
 			if reason == "" {
 				reason = "未能取得环境的连接信息"
 			}
 		}
+		// The monitor has no job error to show. Publish only the final
+		// transport or timeout classification, never the SSH output.
+		operation := s.operationContext()
+		s.mu.Lock()
+		s.ready = false
+		canceled := operation.Err()
+		if s.closing || canceled != nil {
+			failure = ""
+		}
+		s.guestControlFailure = failure
+		s.mu.Unlock()
 		_ = diagnostics.New(s.profile).Record("warn", "environment-control", fmt.Sprintf("stage=attach failure=%s exit=%d", probe.kind, probe.exit))
+		if canceled != nil {
+			return canceled
+		}
 		return usererror.Coded("environment.control.attach", "连接环境控制通道", reason, "请重新连接；持续失败时保存工作后重启环境。", err)
 	}
 	credentials, manifest, err := parseGuestConnection(b)
 	s.mu.Lock()
+	s.guestControlFailure = "" // SSH answered, even if the manifest or browser is unhealthy.
 	s.guestManifest = manifest
 	message := ""
 	if err != nil {
@@ -639,14 +656,20 @@ func (s *Server) startEnvironmentDisk(syncTimezone, rebuild bool) error {
 	if err = s.runCage(boot...); err != nil {
 		return err
 	}
-	for i := 0; i < 8; i++ {
-		if s.operationContext().Err() != nil {
-			return s.operationContext().Err()
-		}
+	for i := 0; i < 8 && ctx.Err() == nil; i++ {
 		if err = s.attach(); err == nil {
 			return s.checkNetworkIfWanted()
 		}
 		time.Sleep(time.Second)
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		s.mu.Lock()
+		s.guestControlFailure = ""
+		s.mu.Unlock()
+		return canceled
+	}
+	if usererror.Code(err) == "environment.control.attach" {
+		return err
 	}
 	return errors.New("环境已启动，但浏览器连接尚未就绪。请重试连接或查看操作详情。")
 }
@@ -672,6 +695,7 @@ func (s *Server) stopEnvironment() (returned error) {
 	}
 	s.mu.Lock()
 	s.ready = false
+	s.guestControlFailure = ""
 	s.recovery = networkRecovery{}
 	s.credentials = guestCredentials{}
 	s.guestManifest = nil

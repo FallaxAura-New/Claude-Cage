@@ -71,6 +71,7 @@ func (s *Server) failStorageRecovery(err error) error {
 	s.mu.Lock()
 	s.storageRecoveryError = err.Error()
 	s.ready = false
+	s.guestControlFailure = ""
 	s.mu.Unlock()
 	diagnostics.Log("error", "storage", "environment storage recovery failed: "+err.Error())
 	return err

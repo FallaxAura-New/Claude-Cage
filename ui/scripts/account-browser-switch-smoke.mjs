@@ -179,6 +179,48 @@ try {
     assert.equal(new URL((await next).url()).searchParams.get("frames"), expected);
     await page.locator("#desktop-pane-" + instances[0].id + " .account-desktop-message").waitFor({ state: "hidden" });
   }
+  // A lost environment control link must not turn the display retry into
+  // an environment start. Starting would clear the user's network pause.
+  Object.assign(state.status, { ready: false, network_paused: true, environment_control_failure: "transport" });
+  await page.locator(".sidebar-status").filter({ hasText: "SSH" }).waitFor();
+  const pane = page.locator("#desktop-pane-" + instances[0].id);
+  assert.ok(await pane.locator("canvas").isVisible());
+  assert.equal(await pane.getByRole("button", { name: /重新连接/ }).count(), 0);
+  // Block the automatic timer so it cannot satisfy the manual retry assertion.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  display.disconnectViewer(path);
+  const reconnect = pane.getByRole("button", { name: /重新连接/ });
+  await reconnect.waitFor();
+  const credentials = path + "-credentials";
+  let hold;
+  const pending = new Promise(resolve => { hold = resolve; });
+  await page.route("**" + credentials, route => hold(route), { times: 1 });
+  const nextRequest = page.waitForRequest(req =>
+    [credentials, "/api/start", "/api/safety/check"].includes(new URL(req.url()).pathname));
+  assert.match(await pane.innerText(), /SSH/);
+  await reconnect.click();
+  const request = await nextRequest;
+  assert.equal(request.method(), "GET");
+  assert.equal(new URL(request.url()).pathname, credentials);
+  await pane.getByText("正在连接…", { exact: true }).waitFor();
+  assert.equal(await reconnect.count(), 0, "a pending credential request must not offer a second retry");
+  // The same plain-text 409 is returned for both a stopped desktop and
+  // unreadable credentials. A specific access error must still be shown.
+  const contentType = "text/plain; charset=utf-8";
+  await (await pending).fulfill({ status: 409, contentType, body: "此 Desktop 尚未启动\n" });
+  await reconnect.waitFor();
+  assert.match(await pane.innerText(), /SSH/);
+  assert.match(await pane.innerText(), /画面连接失败/);
+  assert.doesNotMatch(await pane.innerText(), /尚未启动/);
+  await page.route("**" + credentials, route => route.fulfill({ status: 403, contentType, body: "无权访问此画面" }), { times: 1 });
+  await reconnect.click();
+  await pane.getByText("无权访问此画面", { exact: false }).waitFor();
+  await reconnect.click();
+  await page.clock.resume();
+  await pane.locator("canvas").waitFor();
+  await pane.locator(".account-desktop-message").waitFor({ state: "hidden" });
+  assert.ok(!state.requests.some(r => ["/start", "/safety/check"].includes(r.path)));
   assert.deepEqual(errors, [], "display recovery must release the previous viewer cleanly");
 } finally {
   await browser.close();

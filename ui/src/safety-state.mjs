@@ -17,6 +17,17 @@ export function exitStatusLabel(status) {
   return waitLabels[status?.network_interruption?.wait] || "";
 }
 
+// A browser health failure by itself says nothing about the SSH link.
+export function environmentControlLabel(status, tr) {
+  if (!status?.vm_running || status.ready || status.job?.running || status.storage_missing ||
+      status.storage_recovery?.required || status.environment_update_required || status.environment_update_error) return "";
+  switch (status.environment_control_failure) {
+    case "transport": return tr("与环境的 SSH 连接失败");
+    case "timeout": return tr("读取环境连接信息超时");
+    default: return "";
+  }
+}
+
 export function networkState(status, now = Date.now()) {
   if (!status?.vm_running) return { mode: "stopped", label: "环境已停止" };
   const gate = status.safety?.gate;

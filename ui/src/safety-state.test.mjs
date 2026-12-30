@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canRepairShare,
+  environmentControlLabel,
   networkState,
   networkLabel,
   exitStatusLabel,
@@ -58,6 +59,20 @@ test("only a live gate lease displays networking as allowed", () => {
   assert.equal(networkState(status, now).mode, "unknown");
   status.vm_running = false;
   assert.equal(networkState(status, now).mode, "stopped");
+});
+
+test("only a failed snapshot labels an unready environment as disconnected", () => {
+  const label = overrides => environmentControlLabel({
+    vm_running: true, ready: false, environment_control_failure: "transport", ...overrides,
+  }, key => key);
+  assert.match(label({ network_paused: true }), /SSH/);
+  assert.match(label({ environment_control_failure: "timeout" }), /超时/);
+  for (const override of [
+    { environment_control_failure: undefined }, { environment_control_failure: "exit" },
+    { ready: true }, { vm_running: false }, { job: { running: true } },
+    { storage_missing: true }, { storage_recovery: { required: true } },
+    { environment_update_required: true }, { environment_update_error: "invalid manifest" },
+  ]) assert.equal(label(override), "");
 });
 
 test("the status bar uses the structured wait token", () => {

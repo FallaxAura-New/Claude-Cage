@@ -41,6 +41,21 @@ try {
   assert.equal(await page.getByRole("button", { name: "启动 Cage 环境", exact: true }).isEnabled(), true);
 
   assert.equal(state.requests.some(request => request.path === "/host/git"), false);
+  // A later monitor tick can restore the environment without replacing the
+  // failed job. Keep the record available even if the job has no log.
+  const error = "连接环境控制通道失败：请重新连接。（代码 environment.control.attach）";
+  Object.assign(state.status, { vm_running: true, environment_control_failure: "transport",
+    job: { id: "reconnect", kind: "start", running: false, message: "启动环境失败", error } });
+  await page.getByRole("alert").filter({ hasText: error }).waitFor();
+  state.status.ready = true;
+  delete state.status.environment_control_failure;
+  await page.getByRole("heading", { name: "Cage 环境已就绪" }).waitFor();
+  assert.doesNotMatch(await page.locator(".welcome").innerText(), /请重新连接|查看恢复选项/);
+  await page.getByRole("button", { name: "查看操作详情", exact: true }).click();
+  await page.getByRole("dialog", { name: "上次连接失败，现已恢复" }).filter({ hasText: error }).waitFor();
+  await page.keyboard.press("Escape");
+  state.status.job = { id: "settings", kind: "settings", running: false, error: "项目目录不可用" };
+  await page.getByRole("alert").filter({ hasText: "项目目录不可用" }).waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS: immediate feedback; direct start without Git checks; continuous loading across delayed requests and stale polling; job handoff; failure allows retry.");
 } finally {

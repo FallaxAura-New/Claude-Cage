@@ -748,6 +748,36 @@ button.large {
   color: var(--ink);
   margin: 0 0 20px;
 }
+[data-control-failure] .browser-recovery {
+  padding: 20px;
+  text-align: center;
+  justify-content: safe center;
+  overflow: auto;
+}
+[data-control-failure] .welcome {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-control-failure] .welcome-subtitle,
+[data-control-failure] .browser-recovery p {
+  max-width: 36rem;
+  line-height: 1.65;
+  text-wrap: balance;
+}
+[data-control-failure] .start-project-row {
+  flex-wrap: wrap;
+}
+[data-control-failure] .status-bar > button:first-of-type {
+  min-width: 0;
+}
+[data-control-failure] .status-bar > button:first-of-type span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container status-bar (max-width: 36rem) {
+  [data-control-failure] .status-latency {
+    display: none;
+  }
+}
 .status-bar {
   height: 27px;
   display: flex;

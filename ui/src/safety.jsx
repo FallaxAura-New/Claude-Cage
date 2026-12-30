@@ -85,6 +85,7 @@ export function environmentCheck(status, tr, onConfirm) {
 
 export function SafetyPanel({
   status,
+  controlLabel,
   onClose,
   onSettings,
   onOpenPage,
@@ -152,7 +153,7 @@ export function SafetyPanel({
       footer={
         <>
           <span className="save-note">
-            {busy ? localizeBackendMessage(status.job.message, tr) : tr("外网关闭时，离线终端和文件仍可使用")}
+            {busy ? localizeBackendMessage(status.job.message, tr) : controlLabel || tr("外网关闭时，离线终端和文件仍可使用")}
           </span>
           {(online || network.mode === "checking" || retryPending) && (
             <button onClick={pause}>
