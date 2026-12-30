@@ -517,8 +517,9 @@ export function ClaudeAccountsPanel({ loginInBrowser, openDefaultDesktop, restor
   const windowVisible = useWindowVisibility();
   const [actionError, setActionError] = useState("");
   const [dragState, setDragState] = useState(null);
+  const language = activeInterfaceLanguage();
   const redact = useMemo(() => store.hideNames ? accountRedactor({ accounts, detected,
-    values: [[accountLabel, tr("Claude 账号")]] }, tr) : showText, [store.hideNames, accounts, detected, accountLabel, tr]);
+    values: [[accountLabel, tr("Claude 账号")]] }, tr) : showText, [store.hideNames, accounts, detected, accountLabel, tr, language]);
   const reorderable = accounts?.length > 1;
   const codeAccounts = accounts?.filter(a => a.email) || [];
   const selectedDefault = store.defaultAccount === "auto" || codeAccounts.some(a => a.id === store.defaultAccount)

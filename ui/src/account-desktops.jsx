@@ -31,7 +31,7 @@ import { DisplaySizeWarning } from "./display-size-warning";
 import { useDisplayRetention } from "./window-visibility";
 import { workbenchHasFocus, followDisplaySize, limitDisplayHandshake } from "./remote-display.mjs";
 import { isRemoteClient, runtimeSocketURL } from "./client-context.mjs";
-import { translate, useTranslation } from "./interface-language.mjs";
+import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import {
   accountInstance,
@@ -332,11 +332,12 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }
   // Project only the view. Account IDs and the controller's stored names are
   // used for actions and are never replaced by a placeholder in the registry.
+  const language = activeInterfaceLanguage();
   const visibleCatalog = useMemo(() => !hideNames || !catalog ? catalog : {
     ...catalog, accounts: catalog.accounts?.map(item => anonymousDesktop(item, tr)), instances: catalog.instances?.map(item => anonymousDesktop(item, tr)),
-  }, [catalog, hideNames, tr]);
+  }, [catalog, hideNames, tr, language]);
   const panes = useMemo(() => hideNames ? layout.panes.map(p => anonymousDesktop(p, tr)) : layout.panes,
-    [layout.panes, hideNames, tr]);
+    [layout.panes, hideNames, tr, language]);
   const supportsLayout = isMultiDesktopMode(catalog) || panes.length > 1 || panes.some(p => p.id !== "default" && !isBrowser(p));
   const zoom = id => {
     setMarker(null);

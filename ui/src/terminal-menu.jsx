@@ -34,13 +34,20 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
   useLayoutEffect(() => {
     const node = menu.current;
     const anchor = choice.anchor;
-    if (!anchor?.isConnected) {
+    if (!(anchor || choice.surface)?.isConnected) {
       close.current();
       return;
     }
-    anchor.setAttribute("aria-expanded", "true");
-    anchor.setAttribute("aria-controls", "terminal-create-menu");
-    const place = () => placeMenu(node, choice);
+    anchor?.setAttribute("aria-expanded", "true");
+    anchor?.setAttribute("aria-controls", "terminal-create-menu");
+    const place = () => {
+      if (anchor) return placeMenu(node, choice);
+      // Editors have no terminal button. Center the menu without covering the tab strip.
+      const { left, top, width, height } = choice.surface.getBoundingClientRect();
+      const x = left + (width - node.offsetWidth) / 2;
+      const y = top + Math.max(0, (height - node.scrollHeight) / 2);
+      placeMenu(node, { anchor: choice.surface, point: { x, y } });
+    };
     place();
     node.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
@@ -51,11 +58,11 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     window.addEventListener("resize", place);
     document.addEventListener("scroll", scroll, true);
     const dismiss = (restoreFocus = false) => {
-      if (restoreFocus) anchor.focus();
+      if (restoreFocus) (anchor || choice.returnFocus)?.focus();
       close.current();
     };
     const outside = (event) => {
-      if (node.contains(event.target) || anchor.contains(event.target)) return;
+      if (node.contains(event.target) || anchor?.contains(event.target)) return;
       if (inSelectPopup(node, event.target)) return;
       dismiss();
     };
@@ -82,8 +89,8 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       observer.disconnect();
       window.removeEventListener("resize", place);
       document.removeEventListener("scroll", scroll, true);
-      anchor.setAttribute("aria-expanded", "false");
-      anchor.removeAttribute("aria-controls");
+      anchor?.setAttribute("aria-expanded", "false");
+      anchor?.removeAttribute("aria-controls");
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", keydown);
       document.removeEventListener("cage-close-modal", closeCommand);
