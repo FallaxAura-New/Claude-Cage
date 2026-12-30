@@ -238,6 +238,85 @@ class DesktopDownloadsTests(unittest.TestCase):
         next_target.write_bytes(b'new file')
         self.assertEqual(self.wait()['state'], 'saved')
 
+    def test_reveal_reuses_failed_source_even_at_capacity(self):
+        def full(*args):
+            raise OSError('workspace full')
+        home = self.root / 'home'
+        folder = home / 'Downloads'
+        folder.mkdir(parents=True)
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace), full, home_dir=home)
+        for n in range(50):
+            path = folder / f'report-{n}'
+            path.write_bytes(bytes([n]))
+            with self.assertRaisesRegex(ValueError, 'workspace full'):
+                manager.resolve_open(str(path))
+        first = manager.snapshot()[-1]['id']
+        path = folder / 'report-0'
+        with self.assertRaisesRegex(ValueError, 'workspace full'):
+            manager.resolve_open(str(path))
+        self.assertEqual(len(manager.snapshot()), 50)
+        with self.assertRaises(ValueError):
+            manager.begin('overflow.txt')
+        manager.copier = copy.copy_to_workspace
+        result = manager.resolve_open(str(path))
+        self.assertEqual(result['download_id'], first)
+        self.assertEqual(Path(result['path']).read_bytes(), bytes([0]))
+        self.assertEqual(sum(item['retryable'] for item in manager.snapshot()), 49)
+
+    def test_changed_or_linked_sources_are_not_recoverable_on_restart(self):
+        def full(*args):
+            raise OSError('workspace full')
+        folder = self.root / 'home' / 'Downloads'
+        folder.mkdir(parents=True)
+        path = folder / 'report.txt'
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace), full, home_dir=folder.parent)
+        for version in (b'v1', b'v2 longer'):
+            path.write_bytes(version)
+            with self.assertRaises(ValueError):
+                manager.resolve_open(str(path))
+        self.assertEqual([i['retryable'] for i in manager.snapshot()], [True, False])
+        # A previous release could have several failed reveals of the same bytes.
+        records = json.loads(manager.manifest.read_text())
+        records.append({**records[-1], 'id': '11111111-1111-1111-1111-111111111111'})
+        manager.manifest.write_text(json.dumps(records))
+        restored = downloads.Downloads(manager.directory, str(self.workspace), full, home_dir=folder.parent)
+        self.assertEqual(sum(i['retryable'] for i in restored.snapshot()), 1)
+        with self.assertRaises(ValueError): restored.retry(records[0]['id'])
+        path.rename(folder / 'original')
+        path.symlink_to(folder / 'original')
+        restored = downloads.Downloads(manager.directory, str(self.workspace), full, home_dir=folder.parent)
+        self.assertFalse(any(i['retryable'] for i in restored.snapshot()))
+        self.assertFalse((self.workspace / 'Downloads').exists())
+
+    def test_failed_manifest_replace_retains_history_and_removes_unissued_folder(self):
+        def full(*args):
+            raise OSError('workspace full')
+        self.manager.copier = full
+        pending = Path(self.manager.begin('pending'))
+        pending.write_bytes(b'complete source')
+        self.assertTrue(self.wait()['retryable'])
+        self.manager.copier = copy.copy_to_workspace
+        for i in range(50):
+            self.finished.clear()
+            target = Path(self.manager.begin(f'ordinary-{i}'))
+            target.write_bytes(b'saved')
+            self.assertEqual(self.wait()['state'], 'saved')
+        pending.unlink()  # This failed record now belongs to ordinary history.
+        previous = self.manager.manifest.read_bytes()
+        contents = set(self.manager.directory.iterdir())
+        snapshot = self.manager.snapshot()
+        with mock.patch.object(Path, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.manager.begin('blocked')
+        self.assertEqual(self.manager.snapshot(), snapshot)
+        self.assertEqual(self.manager.manifest.read_bytes(), previous)
+        self.assertEqual(set(self.manager.directory.iterdir()), contents)
+        self.finished.clear()
+        path = Path(self.manager.begin('unblocked'))
+        path.write_bytes(b'ok')
+        self.assertEqual(self.wait()['state'], 'saved')
+        self.assertEqual(len(self.manager.snapshot()), 50)
+
     def test_retry_remains_available_when_manifest_write_fails(self):
         def fail(*args):
             raise OSError('test destination full')
