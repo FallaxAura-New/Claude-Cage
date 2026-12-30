@@ -167,8 +167,18 @@ class Downloads:
             return Path(item['sourcePath'])
         return self.directory / item['id'] / item['sourceName']
 
+    def _recoverable(self, item):
+        return bool(item['state'] == 'failed' and item.get('complete') and self.source(item).is_file())
+
+    def _pending_count(self):
+        # Active and recoverable transfers share a bound. History pruning can
+        # then keep all complete unsaved sources without growing unbounded.
+        return sum(item['state'] in ('downloading', 'saving') or self._recoverable(item)
+                   for item in self.records.values())
+
     def persist(self):
-        finished = [key for key, item in self.records.items() if item['state'] in ('saved', 'failed', 'canceled')]
+        finished = [key for key, item in self.records.items()
+                    if item['state'] in ('saved', 'failed', 'canceled') and not self._recoverable(item)]
         for key in finished[:-50]:
             del self.records[key]
         temporary = self.manifest.with_suffix('.tmp')
@@ -265,8 +275,8 @@ class Downloads:
                         return existing
                     if existing['state'] in ('downloading', 'saving'):
                         raise ValueError('文件尚未保存完成，请稍后重试')
-                if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
-                    raise ValueError('同时下载的文件过多，请等待下载完成')
+                if self._pending_count() >= 50:
+                    raise ValueError('同时下载或待保存的文件过多，请先处理已有下载')
                 key = str(uuid.uuid4())
                 item = dict(
                     id=key,
@@ -283,7 +293,13 @@ class Downloads:
                 if not auto_prompt:
                     item['autoPrompt'] = False
                 self.records[key] = item
-                self.persist()
+                try:
+                    self.persist()
+                except OSError:
+                    # Do not leave a saving record without a worker: the next
+                    # reveal should try once storage becomes available again.
+                    del self.records[key]
+                    raise
             try:
                 with self.copy_lock:
                     result = self.copier(fd, info.st_size, self.workspace, candidate.name)
@@ -456,8 +472,8 @@ class Downloads:
         if not valid_name(name):
             raise ValueError('下载文件名无效')
         with self.lock:
-            if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
-                raise ValueError('同时下载的文件过多，请等待下载完成')
+            if self._pending_count() >= 50:
+                raise ValueError('同时下载或待保存的文件过多，请先处理已有下载')
             key = str(uuid.uuid4())
             folder = self.directory / key
             folder.mkdir(mode=0o700)
@@ -560,6 +576,9 @@ class Downloads:
                 item.update(state='saved', path=result['path'], name=result['name'],
                             receivedBytes=result['bytes'], totalBytes=result['bytes'], retryable=False)
                 item.pop('error', None)
+                # A successful retry is a new finished event, not old history.
+                self.records.pop(item['id'], None)
+                self.records[item['id']] = item
                 self.persist()
             # Retain the private source: applications may reuse a SaveFile URI.
         except Exception as error:
@@ -571,7 +590,13 @@ class Downloads:
             if not item or item['state'] != 'failed' or not item['retryable']:
                 raise ValueError('完整下载源文件不可用，请重新下载')
             item.update(state='saving', retryable=False)
-            self.persist()
+            try:
+                self.persist()
+            except OSError:
+                # No worker has started; keep the completed download retryable
+                # if the manifest cannot temporarily be updated.
+                item.update(state='failed', retryable=True)
+                raise
             threading.Thread(target=self.save, args=(item,), daemon=True).start()
         return {'ok': True}
 
