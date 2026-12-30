@@ -755,7 +755,7 @@ export function SettingsPanel({
               </>
             )}
             {section === "keyboard" && (
-              <>
+              <div className="settings-general">
                 <div className="section-title">
                   <h3>{tr("通用")}</h3>
                 </div>
@@ -934,11 +934,13 @@ export function SettingsPanel({
                   ].map(([label, key]) => (
                     <div key={label}>
                       <span>{tr(label)}</span>
-                      <kbd>{shortcut(key)}</kbd>
+                      <kbd dir="ltr">{shortcut(key).split("+").map((part, i) => (
+                        <React.Fragment key={i}>{i > 0 && <>+<wbr /></>}{part}</React.Fragment>
+                      ))}</kbd>
                     </div>
                   ))}
                 </div>
-              </>
+              </div>
             )}
             {section === "project" && (
               <>

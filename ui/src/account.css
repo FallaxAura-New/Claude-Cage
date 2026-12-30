@@ -207,7 +207,7 @@
   padding: 8px;
   border-radius: 9px;
   color: var(--ink);
-  text-align: left;
+  text-align: start;
 }
 .account-trigger:hover,
 .account-trigger[aria-expanded="true"] {
@@ -228,6 +228,8 @@
   text-overflow: ellipsis;
 }
 .account-trigger-name small {
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--muted);
 }
