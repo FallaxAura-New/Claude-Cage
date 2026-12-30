@@ -259,6 +259,10 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			jsonReply(w, result)
+		case errors.Is(err, hostbridge.ErrProjectRestarting):
+			hostCallError(w, http.StatusConflict, hostCallUnavailable, "插件正在切换项目，本次调用未执行")
+		case errors.Is(err, hostbridge.ErrProjectCallInterrupted):
+			hostCallError(w, http.StatusBadGateway, hostCallFailed, "项目服务已切换，无法确认操作结果。请先核对结果，再决定是否重试")
 		case errors.Is(err, hostbridge.ErrNotForPage):
 			hostCallError(w, http.StatusForbidden, hostCallNotAllowed, "这个工具不提供给页面使用")
 		case errors.Is(err, hostbridge.ErrCallTimedOut):
