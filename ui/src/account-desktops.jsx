@@ -178,8 +178,11 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   useEffect(() => {
     if (!visible || !expanded || (marker?.id && !layout.panes.some(p => p.id === marker.id))) setMarker(null);
   }, [visible, expanded, layout.panes, marker?.id]);
-  const focus = id => {
-    requestAnimationFrame(() => document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus());
+  const focus = (id, trigger = document.activeElement) => {
+    requestAnimationFrame(() => {
+      if (!visibleRef.current || layoutRef.current.focus !== id || workbenchHasFocus(trigger)) return;
+      document.getElementById("desktop-pane-" + id)?.querySelector("canvas")?.focus();
+    });
   };
   function selectBrowser(account) {
     if (!account.running || !account.browser_only) return act(account, "browser");
@@ -203,6 +206,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
   }
   async function act(account, action, placement = false, create = false, anchor = null, url) {
     if (lock.current) return;
+    const trigger = document.activeElement;
     const unassigned = account.unassigned;
     lock.current = true;
     account = originalDesktop(account);
@@ -261,7 +265,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
         setInstallID("");
         setLayout(showAccount);
         onShow();
-        focus(account.id);
+        focus(account.id, trigger);
         return true;
       }
       const switching = account.running && (action === "start" || action === "browser");
@@ -301,7 +305,7 @@ export function useAccountDesktops(onShow, onHide, notify, confirm, visible, rev
       if (switching && loading.current) loading.current.refreshAgain = true;
       else if (switching) void refresh(true);
       else if (!coldStart) await refresh();
-      if (action !== "stop") focus(account.id);
+      if (action !== "stop") focus(account.id, trigger);
       return true;
     } catch (e) {
       notify(e.message);

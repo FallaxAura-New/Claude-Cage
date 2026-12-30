@@ -55,3 +55,21 @@ test("catalog changes merge redirected accounts without leaving empty panes", ()
   assert.equal(merged.panes.length, 1);
   assert.deepEqual(positions(merged).b, { left: 0, top: 0, width: 1200, height: 900 });
 });
+
+test("a merged duplicate preserves the surviving focused zoomed account", () => {
+  const layout = split(split(singleDesktop(a), b, a, "right"), c, b, "bottom");
+  const focused = { ...placeDesktop(layout, b), zoom: true };
+  const merged = refreshDesktopLayout(focused, { instances: [b, c], redirects: { default: "b" } }, true);
+  assert.equal(merged.focus, b.id);
+  assert.equal(merged.zoom, true);
+  // The focused key itself may also be the alias that disappears.
+  const redirected = refreshDesktopLayout(focused, { instances: [a, c], redirects: { b: "default" } }, true);
+  assert.equal(redirected.focus, a.id);
+  assert.equal(redirected.zoom, true);
+  const removed = refreshDesktopLayout(focused, { instances: [a, c] }, true);
+  assert.equal(removed.focus, c.id);
+  assert.equal(removed.zoom, false);
+  const returned = refreshDesktopLayout(removed, { instances: [a, b, c] }, true);
+  assert.equal(returned.focus, c.id);
+  assert.deepEqual(returned.panes.map(p => p.id), [a.id, c.id]);
+});

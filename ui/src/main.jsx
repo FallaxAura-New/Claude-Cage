@@ -787,7 +787,7 @@ function App() {
         if (activeRef.current === id) {
           setBrowser(previous => ({ ...previous, active: id }));
           // A tab click hands focus to its page unless the user moved to another control.
-          if (focusContent && (document.activeElement === trigger || !workbenchHasFocus())) remote.current?.focus();
+          if (focusContent && !workbenchHasFocus(trigger)) remote.current?.focus();
         }
       } catch (e) {
         setBrowserError(e.message);
