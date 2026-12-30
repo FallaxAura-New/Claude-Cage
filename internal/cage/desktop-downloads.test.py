@@ -238,6 +238,32 @@ class DesktopDownloadsTests(unittest.TestCase):
         next_target.write_bytes(b'new file')
         self.assertEqual(self.wait()['state'], 'saved')
 
+    def test_reveal_manifest_error_releases_the_portal_request(self):
+        files = load('desktop_files', 'desktop-files.py')
+        folder = self.root / 'home' / 'Downloads'
+        folder.mkdir(parents=True)
+        source = folder / 'report.txt'
+        source.write_bytes(b'complete')
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace), copy.copy_to_workspace,
+                                      home_dir=folder.parent)
+        replies = []
+        broker = files.Broker(self.root / 'uploads', lambda request, paths: replies.append(paths), manager)
+        blocker = manager.manifest.with_suffix('.tmp')
+        blocker.mkdir()
+        key = broker.open_path(str(source), 'reveal', handle='/request/blocked')['id']
+        error = broker.claim_open(key)['error']
+        self.assertNotIn(str(self.root), error)
+        broker.complete_open(key, error)
+        self.assertEqual(replies, [None])
+        self.assertNotIn(key, broker.requests)
+
+        blocker.rmdir()
+        key = broker.open_path(str(source), 'reveal', handle='/request/recovered')['id']
+        self.assertEqual(Path(broker.claim_open(key)['path']).read_bytes(), b'complete')
+        broker.complete_open(key)
+        self.assertEqual(replies, [None, []])
+        self.assertFalse(broker.requests)
+
     def test_reveal_after_failed_automatic_export_does_not_prompt_again(self):
         def full(*args):
             raise OSError('workspace full')
