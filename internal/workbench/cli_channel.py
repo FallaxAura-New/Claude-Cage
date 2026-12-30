@@ -1,5 +1,6 @@
 # Guest-side Claude terminal discovery and authenticated local channel bridge.
 import base64
+from collections import deque
 import contextlib
 import hashlib
 import json
@@ -284,7 +285,37 @@ COMMAND_RECORD_TAGS = (
     "local-command-stderr",
     "local-command-caveat",
 )
-SUMMARY_CACHE_VERSION = 4
+SUMMARY_CACHE_VERSION = 5
+PASTED_OPEN_RE = re.compile(r'<pasted_content\s+id="([^"<>]+)"[^<>]*>')
+PASTED_CLOSE_RE = re.compile(r'</pasted_content(?:\s+id="([^"<>]+)")?\s*>')
+
+
+def strip_pasted_content(text):
+    if "<pasted_content" not in text:
+        return text, None
+    # Index the closing tags once. Large pasted logs can contain many literal
+    # opening tags, and rescanning the rest of the row for each is expensive.
+    ends = {}
+    for close in PASTED_CLOSE_RE.finditer(text):
+        ends.setdefault(close[1], deque()).append((close.start(), close.end()))
+    out, pos, pasted = [], 0, None
+    for match in PASTED_OPEN_RE.finditer(text):
+        if match.start() < pos:
+            continue
+        for key in (match[1], None):
+            candidates = ends.get(key)
+            while candidates and candidates[0][0] < match.end():
+                candidates.popleft()
+            if candidates:
+                start, end = candidates.popleft()
+                out.extend((text[pos:match.start()], " "))
+                pasted = pasted or text[match.end():start].strip()
+                pos = end
+                break
+    if pasted is None:
+        return text, None
+    out.append(text[pos:])
+    return "".join(out), pasted
 
 
 def is_command_record(text):
@@ -325,12 +356,11 @@ def auto_title_from_row(row):
         return ""
     else:
         candidate = text
-    # Prefer the request following a pasted block. For paste-only messages,
-    # show the text itself. Leave the stored prompt and custom titles intact.
-    pasted = None
-    while match := re.match(r'\s*<pasted_content\s+id="[^"]+"[^>]*>(.*?)</pasted_content>', candidate, re.DOTALL):
-        pasted = pasted or match.group(1).strip()
-        candidate = candidate[match.end():]
+    # Prefer the user's request around any pasted blocks (whether Claude Code
+    # writes </pasted_content id="..."> or bare </pasted_content>, at the start
+    # or mid-prompt). For paste-only messages, show the pasted text itself.
+    # Leave the stored prompt and custom titles intact.
+    candidate, pasted = strip_pasted_content(candidate)
     if pasted is not None:
         candidate = " ".join((candidate.strip() or pasted).split())
     return candidate[:40] if candidate.strip() else ""
