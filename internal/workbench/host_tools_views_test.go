@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -348,4 +349,62 @@ func TestHostPageSurvivesEnvironmentStop(t *testing.T) {
 	if active.Running() {
 		t.Fatal("disabling the plugin left its service running")
 	}
+}
+
+// A visible page can call a tool while its process is changing projects.
+// At this point the tool is still listed, but no process received the call.
+func TestProjectPageCallDuringRestart(t *testing.T) {
+	t.Setenv("TEST_PLUGIN_SERVE", "scoped")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{profile: t.TempDir(), token: randomToken()}
+	dir := filepath.Join(s.hostPluginDir(), "scoped")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	command, _ := json.Marshal([]string{exe, hostbridge.ProjectDirPlaceholder})
+	data := `{"name":"scoped","version":"1","description":"Scoped.","permissions":[],"engines":{"cage":">=0.1.0"},"kind":"host",
+        "contributes":{"mcpServers":[{"id":"main","command":` + string(command) + `}],
+        "views":[{"id":"main","title":"Scoped","entry":"view.html","server":"main"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, hostbridge.ManifestFile), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := hostbridge.LoadManifest(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := &hostbridge.External{Dir: dir, Manifest: manifest, ProjectDir: "first"}
+	if err := plugin.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer plugin.Close()
+	s.hostTools = &hostTools{plugins: []*hostbridge.External{plugin}}
+	check := func(query, name string, status int, part string) {
+		t.Helper()
+		body := `{"plugin":"scoped","view":"main","method":"tools/call","name":"` + name + `","arguments":{"slow":false}}`
+		req := trustedPluginRequest(s, "POST", "/api/host-tools/call"+query, body)
+		rec := httptest.NewRecorder()
+		s.callHostTool(rec, req)
+		if rec.Code != status || !strings.Contains(rec.Body.String(), part) {
+			t.Errorf("page call: %d %s, want %d %s", rec.Code, rec.Body.String(), status, part)
+		}
+	}
+	const rpc = "?rpcErrors=1"
+	check(rpc, "scoped_where", http.StatusOK, "first|")
+	plugin.Env = func(context.Context) ([]string, error) {
+		// Resolving the new process environment happens after the old one
+		// stops and before the new one starts, with no scheduling assumptions.
+		check(rpc, "scoped_where", http.StatusOK, `"code":-32003`)
+		check("", "scoped_where", http.StatusConflict, `"code":-32003`)
+		check(rpc, "not_offered", http.StatusForbidden, `"code":-32002`)
+		return nil, nil
+	}
+	if err := plugin.Restart(t.Context(), func() string { return "second" }); err != nil {
+		t.Fatal(err)
+	}
+	check(rpc, "scoped_where", http.StatusOK, "second|")
+	plugin.Close()
+	check(rpc, "scoped_where", http.StatusBadGateway, `"code":-32005`)
 }

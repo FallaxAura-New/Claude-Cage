@@ -259,6 +259,17 @@ func (s *Server) callHostTool(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			jsonReply(w, result)
+		case errors.Is(err, hostbridge.ErrProjectRestarting), errors.Is(err, hostbridge.ErrProjectCallInterrupted):
+			status, code, message := http.StatusBadGateway, hostCallFailed, "项目服务已切换，无法确认操作结果："+err.Error()
+			if errors.Is(err, hostbridge.ErrProjectRestarting) {
+				status, code, message = http.StatusConflict, hostCallUnavailable, "插件正在切换项目，本次调用未执行"
+			}
+			// New page bridges can carry a normal project transition as a
+			// protocol error. Older clients require a failed HTTP status.
+			if r.URL.Query().Get("rpcErrors") == "1" {
+				status = http.StatusOK
+			}
+			hostCallError(w, status, code, message)
 		case errors.Is(err, hostbridge.ErrNotForPage):
 			hostCallError(w, http.StatusForbidden, hostCallNotAllowed, "这个工具不提供给页面使用")
 		case errors.Is(err, hostbridge.ErrCallTimedOut):

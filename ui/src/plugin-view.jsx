@@ -69,11 +69,15 @@ export function PluginView({ plugin, view, visible = true, presentation, onResiz
       plugin, view: view.id, presentation: mode, openUrls: openUrls ? openUrls.split("\n") : [],
       locale: activeInterfaceLanguage(),
       call: async request => {
+        let reply;
         try {
-          return await api("/host-tools/call", { plugin, view: view.id, ...request });
+          reply = await api("/host-tools/call?rpcErrors=1", { plugin, view: view.id, ...request });
         } catch (error) {
           throw new ProtocolError(error.code || ERRORS.failed, error.detail || error.message);
         }
+        if (reply?.code === ERRORS.unavailable || reply?.code === ERRORS.failed)
+          throw new ProtocolError(reply.code, reply.message);
+        return reply;
       },
       confirm: ({ title, message, confirmLabel, danger }) =>
         actions.current.onConfirm({ title, body: message, confirm: confirmLabel || "确定", danger: danger === true }),
