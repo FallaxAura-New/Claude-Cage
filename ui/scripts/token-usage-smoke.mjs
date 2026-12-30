@@ -159,6 +159,15 @@ try {
   assert.ok(await dailyCurve.isVisible(),"the curve must survive a refresh that removes the hovered point");
   assert.equal(await guide.count(),0);
   assert.equal(await caption.textContent(),"无记录的日期留空；周用量汇总该周已有记录。");
+  // Large compact labels such as 7509.5万 must stay inside the chart after a refresh.
+  stored.snapshot.days=["2026-11-15","2026-11-16"].map((date,i)=>({
+    date, model:"claude-sonnet-4-6", client:"terminal", source:"default", requests:1, input_tokens:75095000-i,
+  }));
+  await page.clock.fastForward(15000);
+  await dailyCurve.getByRole("img",{name:/75,095,000/}).waitFor();
+  const clipped=await dailyCurve.locator("text").evaluateAll(labels=>
+    labels.filter(label=>label.getBBox().x<0).map(label=>label.textContent));
+  assert.deepEqual(clipped,[],"usage labels extend past the left edge");
   const sample = {date:"2026-11-15", model:"provider/local", client:"ide", source:"default", requests:1,
     input_tokens:1e6,output_tokens:1e6,cache_read_input_tokens:1e6,cache_creation_input_tokens:3e6,cache_write_5m:1e6,cache_write_1h:2e6};
   stored.snapshot.days=[sample,{...sample,date:dayRow.date,client:"terminal",model:"claude-sonnet-4-6"}];
