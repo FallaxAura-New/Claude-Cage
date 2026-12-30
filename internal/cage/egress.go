@@ -35,11 +35,13 @@ type Egress struct {
 	// does not cost every query a timeout. dnsPrimaryRetry (Unix nanoseconds)
 	// is when one query next tries the primary endpoint first again, so a
 	// single transient failure does not leave every later query on a backup.
-	dnsPreferred     atomic.Int32
-	dnsPrimaryRetry  atomic.Int64
-	clientMu         sync.Mutex
-	client           *http.Client
-	public           netguard.Policy
+	dnsPreferred             atomic.Int32
+	dnsPrimaryRetry          atomic.Int64
+	clientMu                 sync.Mutex
+	client                   *http.Client
+	backups                  map[int]*http.Client
+	flights                  dnsFlights
+	public                   netguard.Policy
 	connect                  proxy.ContextDialer
 	splitClientHello         bool
 	blockThirdPartyTelemetry bool
@@ -146,25 +148,55 @@ func NewEgress(c Config) (*Egress, error) {
 	return e, nil
 }
 
-func (e *Egress) dnsClient() *http.Client {
+func (e *Egress) dnsClient() *http.Client { return e.endpointClient(0) }
+
+func (e *Egress) closeIdleDNSConnections() {
 	e.clientMu.Lock()
-	defer e.clientMu.Unlock()
-	return e.client
+	clients := []*http.Client{e.client}
+	for _, c := range e.backups {
+		clients = append(clients, c)
+	}
+	e.clientMu.Unlock()
+	for _, c := range clients {
+		c.CloseIdleConnections()
+	}
 }
 
-// CloseIdleConnections cannot retire a busy HTTP/2 tunnel. Replace its pool
-// once, without interrupting other streams or letting a late timeout discard
-// the replacement. Clone preserves the gate/account dialer and TLS settings.
-func (e *Egress) retireDNSClient(client *http.Client) {
+// Clone lazily: the gate or account installs its guarded dialer after NewEgress.
+func cloneDNSClient(c *http.Client) *http.Client {
+	next := *c
+	next.Transport = c.Transport.(*http.Transport).Clone()
+	return &next
+}
+
+func (e *Egress) endpointClient(index int) *http.Client {
 	e.clientMu.Lock()
 	defer e.clientMu.Unlock()
-	if e.client == client {
-		tr := client.Transport.(*http.Transport)
-		if !tr.DisableKeepAlives {
-			next := *client
-			next.Transport = tr.Clone()
-			e.client = &next
+	if index == 0 {
+		return e.client
+	}
+	if e.backups == nil {
+		e.backups = make(map[int]*http.Client)
+	}
+	if e.backups[index] == nil {
+		e.backups[index] = cloneDNSClient(e.client)
+	}
+	return e.backups[index]
+}
+
+// Retire only the stalled endpoint and never discard a newer generation.
+func (e *Egress) retireDNSClient(index int, client *http.Client) {
+	e.clientMu.Lock()
+	defer e.clientMu.Unlock()
+	if client.Transport.(*http.Transport).DisableKeepAlives {
+		return
+	}
+	if index == 0 {
+		if e.client == client {
+			e.client = cloneDNSClient(client)
 		}
+	} else if e.backups[index] == client {
+		delete(e.backups, index)
 	}
 }
 
@@ -352,8 +384,8 @@ func isThirdPartyTelemetryDomain(host string) bool {
 	return false
 }
 
-// Only an upstream exchange supplies evidence about the DoH transport.
-func (e *Egress) resolveDNS(ctx context.Context, q *dns.Msg) (reply *dns.Msg, upstream bool, err error) {
+// A zero start means there is no upstream observation to apply.
+func (e *Egress) resolveDNS(ctx context.Context, q *dns.Msg) (reply *dns.Msg, started time.Time, err error) {
 	for _, question := range q.Question {
 		// The initial exit policy monitors IPv4. Do not offer an unmeasured
 		// guest IPv6 route; literal IPv6 destinations are denied by Allows too.
@@ -361,20 +393,20 @@ func (e *Egress) resolveDNS(ctx context.Context, q *dns.Msg) (reply *dns.Msg, up
 			r := new(dns.Msg)
 			r.SetReply(q)
 			r.RecursionAvailable = true
-			return r, false, nil
+			return r, time.Time{}, nil
 		}
 		n := strings.ToLower(strings.TrimSuffix(question.Name, "."))
 		if n == "localhost" || strings.HasSuffix(n, ".localhost") || strings.HasSuffix(n, ".internal") || strings.HasSuffix(n, ".local") {
 			r := new(dns.Msg)
 			r.SetRcode(q, dns.RcodeNameError)
 			r.RecursionAvailable = true
-			return r, false, nil
+			return r, time.Time{}, nil
 		}
 		if e.blockThirdPartyTelemetry && isThirdPartyTelemetryDomain(n) {
 			r := new(dns.Msg)
 			r.SetRcode(q, dns.RcodeNameError)
 			r.RecursionAvailable = true
-			return r, false, nil
+			return r, time.Time{}, nil
 		}
 	}
 	// RFC 8484 section 4.1: DoH requests should carry ID 0 on the wire while
@@ -383,10 +415,16 @@ func (e *Egress) resolveDNS(ctx context.Context, q *dns.Msg) (reply *dns.Msg, up
 	reqMsg.Id = 0
 	wire, err := reqMsg.Pack()
 	if err != nil {
-		return nil, false, err
+		return nil, time.Time{}, err
 	}
+	if auth, ok := ctx.Value(nodeDNSKey{}).(nodeDNSAuthorization); ok {
+		return e.flights.lookup(ctx, dnsFlightKey{auth, string(wire)}, q.Id, func(shared context.Context) (*dns.Msg, error) {
+			return e.exchangeDNSWire(shared, 0, wire)
+		})
+	}
+	started = time.Now()
 	reply, err = e.exchangeDNSWire(ctx, q.Id, wire)
-	return reply, true, err
+	return reply, started, err
 }
 
 func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*dns.Msg, error) {
@@ -430,7 +468,7 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 		// endpoint, so another untried endpoint follows this one.
 		failover := attempt+1 < len(endpoints)
 		attemptCtx, done := dnsAttemptContext(ctx, attempt, failover)
-		client := e.dnsClient()
+		client := e.endpointClient(index)
 		answer, retry, reason, attemptErr := exchangeDNSOnce(attemptCtx, client, endpoints[index], id, wire)
 		if denial := proxyDenial(attemptErr); denial != nil {
 			done()
@@ -439,10 +477,10 @@ func (e *Egress) exchangeDNSWire(ctx context.Context, id uint16, wire []byte) (*
 		}
 		timedOut := retry && attemptCtx.Err() != nil && ctx.Err() == nil
 		if timedOut {
-			e.retireDNSClient(client)
+			e.retireDNSClient(index, client)
 		}
 		done()
-		if retry || client != e.dnsClient() {
+		if retry || client != e.endpointClient(index) {
 			client.CloseIdleConnections()
 		}
 		if attemptErr == nil {
