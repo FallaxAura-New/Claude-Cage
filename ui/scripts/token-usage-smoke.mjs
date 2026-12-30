@@ -165,9 +165,16 @@ try {
   }));
   await page.clock.fastForward(15000);
   await dailyCurve.getByRole("img",{name:/75,095,000/}).waitFor();
-  const clipped=await dailyCurve.locator("text").evaluateAll(labels=>
-    labels.filter(label=>label.getBBox().x<0).map(label=>label.textContent));
-  assert.deepEqual(clipped,[],"usage labels extend past the left edge");
+  // The chart's dates still run left to right in a right-to-left interface.
+  for(const direction of ["rtl","ltr"]) {
+    await page.evaluate(dir=>{document.documentElement.dir=dir;},direction);
+    const clipped=await dailyCurve.locator("text").evaluateAll(labels=>
+      labels.filter(label=>{
+        const {x,width}=label.getBBox();
+        return x<0 || x+width>label.ownerSVGElement.viewBox.baseVal.width;
+      }).map(label=>label.textContent));
+    assert.deepEqual(clipped,[],`usage labels extend past the chart in ${direction}`);
+  }
   const sample = {date:"2026-11-15", model:"provider/local", client:"ide", source:"default", requests:1,
     input_tokens:1e6,output_tokens:1e6,cache_read_input_tokens:1e6,cache_creation_input_tokens:3e6,cache_write_5m:1e6,cache_write_1h:2e6};
   stored.snapshot.days=[sample,{...sample,date:dayRow.date,client:"terminal",model:"claude-sonnet-4-6"}];

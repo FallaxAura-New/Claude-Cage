@@ -99,7 +99,7 @@ function UsageCurve({ series, mode, metric }) {
           onFocus={()=>setHover(index)} onBlur={()=>setHover(null)} />
       </g>)}
       {[0,Math.floor((series.length-1)/2),series.length-1].filter((n,index,items)=>n>=0&&items.indexOf(n)===index)
-        .map(index=><text key={index} x={x(index)} y={height-8} textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
+        .map(index=><text key={index} x={x(index)} y={height-8} direction="ltr" textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
     </svg></div>
     <p className="token-chart-caption" aria-live="polite">{point ? pointLabel(point) : caption}</p>
   </>;
