@@ -14,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -261,7 +263,32 @@ type External struct {
 	tools   []*mcp.Tool
 	prompts []*mcp.Prompt
 	// restarting serializes Restart, which starts the program outside mu.
-	restarting sync.Mutex
+	restarting      sync.Mutex
+	changingProject bool // under mu, while Restart has no active session
+}
+
+// Distinguish a client that was already closed from a lost response.
+// Both can report the same RPC error. Once a write has started even a
+// failed Write cannot guarantee that the plugin did not act.
+type dispatchKey struct{}
+type projectTransport struct{ *mcp.CommandTransport }
+type projectConnection struct{ mcp.Connection }
+
+func (t projectTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	conn, err := t.CommandTransport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return projectConnection{conn}, nil
+}
+
+func (c projectConnection) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "tools/call" {
+		if dispatched, ok := ctx.Value(dispatchKey{}).(*atomic.Bool); ok {
+			dispatched.Store(true)
+		}
+	}
+	return c.Connection.Write(ctx, msg)
 }
 
 // Start runs the program and reads its tools and prompts. It fails, leaving
@@ -304,6 +331,7 @@ func (e *External) Restart(ctx context.Context, projectDir func() string) error 
 	defer e.restarting.Unlock()
 	e.mu.Lock()
 	old := e.session
+	e.changingProject = true
 	e.session = nil
 	if projectDir != nil {
 		e.ProjectDir = projectDir()
@@ -316,6 +344,7 @@ func (e *External) Restart(ctx context.Context, projectDir func() string) error 
 	session, tools, prompts, err := e.open(ctx, dir)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.changingProject = false
 	if err != nil {
 		e.tools, e.prompts = nil, nil
 		return err
@@ -398,7 +427,12 @@ func (e *External) open(ctx context.Context, projectDir string) (*mcp.ClientSess
 	client := mcp.NewClient(&mcp.Implementation{Name: "computer", Version: "1"}, nil)
 	connect, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	session, err := client.Connect(connect, &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}, nil)
+	commandTransport := &mcp.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}
+	var transport mcp.Transport = commandTransport
+	if e.UsesProjectDir() {
+		transport = projectTransport{commandTransport}
+	}
+	session, err := client.Connect(connect, transport, nil)
 	if err != nil {
 		if bareProgram != "" && (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) {
 			return nil, nil, nil, &MissingProgramError{Plugin: e.Manifest.Name, Program: bareProgram, Err: err}
@@ -612,6 +646,12 @@ func (e *External) PageTools() []*mcp.Tool {
 	return tools
 }
 
+// ErrProjectRestarting means the call did not reach a process.
+var ErrProjectRestarting = errors.New("the extension is changing projects")
+
+// ErrProjectCallInterrupted means the previous process might have acted.
+var ErrProjectCallInterrupted = errors.New("the project service changed during the tool call")
+
 // ErrCallTimedOut is a tool that did not answer within the time it was given.
 var ErrCallTimedOut = errors.New("the tool did not answer in time")
 
@@ -619,6 +659,11 @@ var ErrCallTimedOut = errors.New("the tool did not answer in time")
 // or changing Claude's grants. The workbench authenticates the caller and
 // checks the binding before entering this path.
 func (e *External) CallFromView(ctx context.Context, name string, arguments json.RawMessage, wait time.Duration) (*mcp.CallToolResult, error) {
+	if e.UsesProjectDir() {
+		// Track this call only. A connection may serve several pages and
+		// model calls concurrently.
+		ctx = context.WithValue(ctx, dispatchKey{}, new(atomic.Bool))
+	}
 	if wait <= 0 {
 		return e.run(ctx, name, arguments, true)
 	}
@@ -660,7 +705,8 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 	if len(arguments) > 0 {
 		params.Arguments = arguments
 	}
-	session, project, err := e.toolSession(name, fromView)
+	dispatched, projectPage := ctx.Value(dispatchKey{}).(*atomic.Bool)
+	session, project, err := e.toolSession(name, fromView, projectPage)
 	if err != nil {
 		return nil, err
 	}
@@ -677,6 +723,14 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 	// The program may have exited; run it again once. Its tools must be the
 	// ones already offered, or the call is not what was approved.
 	e.mu.Lock()
+	// A guest restart or reopening the same folder need not change ProjectDir.
+	if projectPage && (e.changingProject || e.session != nil && e.session != session) {
+		e.mu.Unlock()
+		if !dispatched.Load() {
+			return nil, ErrProjectRestarting
+		}
+		return nil, fmt.Errorf("%w: %w", ErrProjectCallInterrupted, err)
+	}
 	if e.session == session {
 		_ = session.Close()
 		e.session = nil
@@ -692,13 +746,22 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 			return nil, errors.New("the extension changed its tools while running")
 		}
 	}
+	recovered := e.session
 	e.mu.Unlock()
-	session, project, checkErr := e.toolSession(name, fromView)
+	// For a project page, recover the process for the next action but
+	// never repeat a request that could have changed the previous project.
+	if projectPage && dispatched.Load() {
+		return nil, err
+	}
+	session, project, checkErr := e.toolSession(name, fromView, projectPage)
 	if checkErr != nil {
 		return nil, checkErr
 	}
 	if session == nil {
 		return nil, err
+	}
+	if projectPage && session != recovered {
+		return nil, ErrProjectRestarting
 	}
 	if err := e.checkModelProject(project, fromView); err != nil {
 		return nil, err
@@ -708,7 +771,7 @@ func (e *External) run(ctx context.Context, name string, arguments json.RawMessa
 
 // Bind visibility to the session that receives the call, including after
 // a restart. A replacement server may expose a different audience.
-func (e *External) toolSession(name string, fromView bool) (*mcp.ClientSession, string, error) {
+func (e *External) toolSession(name string, fromView, projectPage bool) (*mcp.ClientSession, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	audience := forModel
@@ -717,6 +780,9 @@ func (e *External) toolSession(name string, fromView bool) (*mcp.ClientSession, 
 	}
 	for _, tool := range e.tools {
 		if tool.Name == name && toolFor(tool, audience) {
+			if projectPage && e.changingProject {
+				return nil, "", ErrProjectRestarting
+			}
 			return e.session, e.ProjectDir, nil
 		}
 	}

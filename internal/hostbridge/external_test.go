@@ -56,6 +56,18 @@ func servePlugin(kind string) {
 		tool.Meta = mcp.Meta{"ui": map[string]any{"visibility": []any{"app"}}}
 	}
 	mcp.AddTool(server, tool, func(_ context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, output, error) {
+		if kind == "write" && in.Text == "commit" {
+			name := os.Getenv("TEST_WRITE_FILE")
+			if _, err := os.Stat(name); os.IsNotExist(err) {
+				if err := os.WriteFile(name, []byte("once"), 0600); err != nil {
+					panic(err)
+				}
+				os.Exit(3) // No response after the write.
+			}
+			if err := os.WriteFile(name, []byte("twice"), 0600); err != nil {
+				panic(err)
+			}
+		}
 		if kind == "dies" && in.Text == "die" {
 			os.Exit(3)
 		}
@@ -714,5 +726,41 @@ func TestPluginPromptsAreForwardedAndFallbackGenerated(t *testing.T) {
 	// Runtime prompt output containing a reserved word is rejected.
 	if _, err := session.GetPrompt(ctx, &mcp.GetPromptParams{Name: "leaky_prompt"}); err == nil {
 		t.Fatal("expected leaky_prompt returning reserved wording to be refused")
+	}
+}
+
+func TestProjectPageDoesNotReplayAnInterruptedCall(t *testing.T) {
+	t.Setenv("TEST_PLUGIN", "write")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	name := filepath.Join(dir, "writes")
+	t.Setenv("TEST_WRITE_FILE", name)
+	server := MCPServer{ID: "main", Command: []string{exe, ProjectDirPlaceholder}}
+	manifest := Manifest{Name: "writer", Contributes: &Contributes{MCPServers: []MCPServer{server}}}
+	plugin := &External{Manifest: manifest, Dir: dir, ProjectDir: "first"}
+	if err := plugin.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer plugin.Close()
+	_, err = plugin.CallFromView(t.Context(), "repeat_text", json.RawMessage(`{"text":"commit"}`), time.Minute)
+	if data, readErr := os.ReadFile(name); err == nil || readErr != nil || string(data) != "once" {
+		t.Fatalf("write %q, read %v, call %v", data, readErr, err)
+	}
+	// The next user action should work without reloading the plugin.
+	result, err := plugin.CallFromView(t.Context(), "repeat_text", json.RawMessage(`{"text":"ok"}`), time.Minute)
+	if err != nil || result.IsError {
+		t.Fatalf("next call: %v %+v", err, result)
+	}
+
+	// A closed client cannot have delivered this call. Reopen and run it.
+	if err := plugin.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	result, err = plugin.CallFromView(t.Context(), "repeat_text", json.RawMessage(`{"text":"again"}`), time.Minute)
+	if err != nil || result.IsError {
+		t.Fatalf("closed before dispatch: %v %+v", err, result)
 	}
 }
