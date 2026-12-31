@@ -190,6 +190,10 @@ func (b *workspaceControlBridge) handleStatus(w http.ResponseWriter, r *http.Req
 	}
 	drafts, _, _ := s.listSubmittedDrafts(r.Context())
 
+	neutralFolders := make([]string, 0, len(toolsView.Folders))
+	for _, folder := range toolsView.Folders {
+		neutralFolders = append(neutralFolders, guestPath(folder))
+	}
 	// Return strictly neutral, non-sensitive workspace state only.
 	jsonReply(w, map[string]any{
 		"appearance": map[string]any{
@@ -215,7 +219,7 @@ func (b *workspaceControlBridge) handleStatus(w http.ResponseWriter, r *http.Req
 			"browser_home_url":        browserHomeURL(prefs),
 			"claude_terminal_command": claudeTerminalCommand(prefs),
 		},
-		"project_folders":     toolsView.Folders,
+		"project_folders":     neutralFolders,
 		"extensions":          extensions,
 		"pending_draft_count": len(drafts),
 	})
@@ -363,7 +367,7 @@ func (b *workspaceControlBridge) handlePreferences(w http.ResponseWriter, r *htt
 	}
 	s.mu.Unlock()
 
-	if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err != nil {
+	if err := s.savePreferences(next); err != nil {
 		http.Error(w, "failed to save preferences", http.StatusInternalServerError)
 		return
 	}

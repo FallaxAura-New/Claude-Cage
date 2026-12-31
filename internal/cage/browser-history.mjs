@@ -131,6 +131,12 @@ export class BrowserHistory {
   }
 }
 
+// The guest distinguishes an unavailable store from an invalid request.
+// Keep paths and JSON parser excerpts out of the response.
+function phoneHistoryUnavailable() {
+  return Object.assign(new Error("浏览历史暂时不可用，请重试"), { status: 503 });
+}
+
 export class PhoneHistoryStore {
   constructor({ directory, validateURL = isHistoryURL, now = () => Date.now() }) {
     this.directory = directory;
@@ -176,19 +182,29 @@ export class PhoneHistoryStore {
   async read(profile) {
     const path = this.file(profile);
     try {
-      const parsed = JSON.parse(await readFile(path, "utf8"));
-      return sanitizeItems(parsed?.items, phoneHistoryLimit).sort((a, b) => b.lastVisitTime - a.lastVisitTime);
+      // A lossy UTF-8 read can replace damaged title bytes and still parse as valid JSON.
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      const parsed = JSON.parse(decoder.decode(await readFile(path)));
+      if (Array.isArray(parsed?.items)) {
+        return sanitizeItems(parsed.items, phoneHistoryLimit).sort((a, b) => b.lastVisitTime - a.lastVisitTime);
+      }
     } catch (error) {
+      // Only a missing file is a new history. Returning [] for a failed read
+      // would let the next visit replace the user's entire history.
       if (error.code === "ENOENT") return [];
-      return [];
     }
+    throw phoneHistoryUnavailable();
   }
   async write(profile, items) {
     const path = this.file(profile);
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    const next = path + ".phone-next";
-    await writeFile(next, JSON.stringify({ items }), { mode: 0o600 });
-    await rename(next, path);
+    try {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      const next = path + ".phone-next";
+      await writeFile(next, JSON.stringify({ items }), { mode: 0o600 });
+      await rename(next, path);
+    } catch {
+      throw phoneHistoryUnavailable();
+    }
   }
   validPublicURL(url) {
     try {

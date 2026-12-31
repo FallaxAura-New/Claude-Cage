@@ -9,13 +9,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The actual channel launch must resume the old transcript with the newly
 // approved login, including conversations skipped over multiple replacements.
 func TestRebindResumesOriginalClaudeTranscript(t *testing.T) {
 	s, id, project := metadataFixture(t)
-	home, _ := filepath.EvalSymlinks(t.TempDir())
+	// This guest runs SSH, the host Python and the CLI fixture on the same
+	// loaded CI runner. Allow time for both probes in each rebind (#894).
+	s.claudeAccounts.probeBudget = 2 * time.Minute
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Run the shipped account helper against a CLI fixture, through the SSH transport.
 	helper, err := filepath.Abs("../cage/claude-account.py")
 	if err != nil {
@@ -52,24 +59,29 @@ printf '{"configDirectory":"%s","loggedIn":true,"authMethod":"claude.ai","apiPro
 	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
 		t.Fatal(err)
 	}
-	for _, email := range []string{"two@example.test", "three@example.test"} {
+	for i, email := range []string{"two@example.test", "three@example.test"} {
 		if err := os.WriteFile(filepath.Join(home, "email"), []byte(email), 0600); err != nil {
 			t.Fatal(err)
 		}
+		start := time.Now()
 		if err := s.confirmClaudeLogin(t.Context(), a.ID); err != nil {
-			t.Fatal(err)
+			t.Fatalf("login %d after %v: %v", i+1, time.Since(start), err)
 		}
 		panel, _, err := s.claudePanelView(t.Context())
 		if err != nil || panel.Replacement == nil || panel.Replacement.Email != email {
 			t.Fatalf("no login confirmation: %+v %v", panel, err)
 		}
+		start = time.Now()
 		if _, err := s.rebindClaudeAccount(t.Context(), claudeAccountInput{ID: a.ID, Action: "rebind", Identity: panel.Replacement.Identity}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("rebind %d after %v: %v", i+1, time.Since(start), err)
 		}
 	}
+	// Installing the channel has a separate deadline from the account probes.
+	allowSlowHostCLIChannel(t)
+	start := time.Now()
 	script, resumed, err := s.prepareTerminalConversation(project, record.Account, id, nil, "", "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("prepare conversation after %v: %v", time.Since(start), err)
 	}
 	if resumed.CLIID != record.CLIID || resumed.GuestConfig != record.GuestConfig || resumed.Account.GuestID != a.ProfileID || !strings.Contains(script, `"resume":"`+record.CLIID+`"`) || !strings.Contains(script, "ACCOUNT_SUBJECT="+claudeIdentityHash("three@example.test", "team")) || strings.Contains(script, a.subject()) {
 		t.Fatalf("unexpected resumed session: %s", script)

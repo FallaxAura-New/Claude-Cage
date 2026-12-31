@@ -640,7 +640,7 @@ func (s *Server) executeQuickDeviceReset(items []string, irreversible bool) erro
 	}
 	beforeSummary := buildDeviceSummary(oldProfile, oldIdentity, runtimeKind, beforeHostname, beforeMidPrefix)
 
-	nextIdentity, err := guestidentity.New()
+	nextIdentity, err := guestidentity.NewForOS("linux")
 	if err != nil {
 		return fmt.Errorf("生成新机器身份失败：%w", err)
 	}
@@ -884,6 +884,13 @@ func (s *Server) executeRebuildDeviceReset(customOpts guestprofile.Options, irre
 	}
 
 	inRecovery := s.storageRecoveryStatus().Required
+	if inRecovery {
+		// Rebuild is also admitted during recovery. Check before stopping
+		// the old VM or moving its storage journal aside.
+		if err := s.loadWorkbenchPreferences(); err != nil {
+			return s.failStorageRecovery(err)
+		}
+	}
 	if !inRecovery || s.vmRunning() {
 		s.setMessage("正在停止当前环境…")
 		if err := s.hookStopEnv(); err != nil {
@@ -1122,7 +1129,7 @@ func (s *Server) executeContainerRebuild(ctx context.Context, env rebuildContain
 		return rollback(err)
 	}
 
-	nextIdentity, err := guestidentity.New()
+	nextIdentity, err := guestidentity.NewForOS("linux")
 	if err != nil {
 		return rollback(err)
 	}

@@ -684,8 +684,10 @@ function ThemeLibrary({ appearance, update, saving, onError }) {
 }
 export function AppearanceSettings() {
   const tr = useTranslation();
-  const { appearance, theme, variant, loading, saving, error, update, retry } =
-    useAppearance();
+  const {
+    appearance, theme, variant, loading, loadError, retryLoad,
+    saving, saveError, windowSyncFailed, update: save,
+  } = useAppearance();
   const [codeFonts, setCodeFonts] = useState(
     isLinux ? [] : isWindows ? windowsCodeFontSuggestions : codeFontSuggestions,
   );
@@ -696,15 +698,22 @@ export function AppearanceSettings() {
     [syncError, setSyncError] = useState(""),
     [synced, setSynced] = useState(false),
     [themeError, setThemeError] = useState("");
+  const resetSyncStatus = () => {
+    setSyncError("");
+    setSynced(false);
+  };
+  const update = (next) => {
+    resetSyncStatus();
+    return save(next);
+  };
   const patch = (delta) => update((previous) => ({ ...previous, ...delta }));
   const sync = async () => {
     setSyncing(true);
-    setSyncError("");
-    setSynced(false);
+    resetSyncStatus();
     try {
       const value = await api("/appearance/codex");
       if (
-        await update((previous) => ({
+        await save((previous) => ({
           ...value,
           customThemes: previous.customThemes,
           syncGuestTheme: previous.syncGuestTheme,
@@ -723,15 +732,19 @@ export function AppearanceSettings() {
       <div className="section-title appearance-title-row">
         <h3>{tr("外观")}</h3>
         <div className="appearance-save-state" role="status">
-          {saving ? (
+          {loading || saving ? (
             <>
               <LoaderCircle size={13} className="spin" />
-              {tr("正在保存…")}
+              {loading ? tr("正在读取…") : tr("正在保存…")}
             </>
-          ) : error ? (
+          ) : loadError ? (
+            <button className="text-button" onClick={retryLoad}>
+              {tr("重试读取")}
+            </button>
+          ) : saveError ? (
             <>
               <span>{tr("未保存")}</span>
-              <button className="text-button" onClick={retry}>
+              <button className="text-button" disabled={syncing} onClick={() => update(appearance)}>
                 {tr("重试保存")}
               </button>
             </>
@@ -743,7 +756,7 @@ export function AppearanceSettings() {
           )}
         </div>
       </div>
-      <fieldset disabled={loading || syncing} className="appearance-fields">
+      <fieldset disabled={loading || Boolean(loadError) || syncing} className="appearance-fields">
         <div className="settings-card">
           <SettingRow label={tr("主题")}>
             <div className="appearance-mode" role="group" aria-label={tr("主题模式")}>
@@ -904,9 +917,19 @@ export function AppearanceSettings() {
           {isMac && nativeAvailable() && <MenuBarIconSetting />}
         </div>
       </fieldset>
-      {(error || syncError) && (
+      {(loadError || saveError) && (
         <div className="error-message" role="alert">
-          {syncError || error}
+          {loadError || saveError}
+        </div>
+      )}
+      {syncError && (
+        <div className="error-message" role="alert">
+          {syncError}
+        </div>
+      )}
+      {windowSyncFailed && (
+        <div className="error-message" role="alert">
+          {tr("外观已应用到工作台，原生窗口未能同步，请重新打开 Cage。")}
         </div>
       )}
     </div>

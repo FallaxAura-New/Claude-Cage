@@ -21,9 +21,22 @@ function usd(value) {
 function UsageCurve({ series, mode, metric }) {
   const tr = useTranslation();
   const locale = activeInterfaceLanguage();
-  const [hover, setHover] = useState(null);
-  const width = 960, height = 220, left = metric==="cost" ? 112 : 64, top = 16, bottom = 32;
+  const [hoveredDate, setHoveredDate] = useState(null);
+  const tickLabels = useRef(null);
+  const [tickWidth, setTickWidth] = useState(0);
+  const width = 960, height = 220, top = 16, bottom = 32;
   const max = Math.max(0,...series.map(point => point.value || 0)) || 1;
+  const ticks = [0, max/2, max];
+  // Measure in SVG units so the margin follows localized text and font changes.
+  useLayoutEffect(() => {
+    const labels = tickLabels.current;
+    const measure = () => setTickWidth(Math.ceil(labels.getBBox().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(labels);
+    return () => observer.disconnect();
+  }, [locale, metric, max]);
+  const left = Math.max(metric==="cost" ? 112 : 64, tickWidth + 12 + 4);
   const plotHeight = height - top - bottom;
   const x = index => left + index / Math.max(1,series.length-1) * (width-left-16);
   const y = value => top + plotHeight * (1 - value/max);
@@ -54,8 +67,10 @@ function UsageCurve({ series, mode, metric }) {
         ` L${pts.at(-1)[0]},${base} Z`,
       )
       .join(" ");
-  }, [series, max]);
-  const hoveredPoint = hover === null ? null : series[hover];
+  }, [series, max, left]);
+  // A refresh can move the start of the visible period.
+  const hover = series.findIndex(point => point.date === hoveredDate);
+  const hoveredPoint = series[hover];
   const point = typeof hoveredPoint?.value === "number" ? hoveredPoint : null;
   const label = tr(tokenMetrics.find(([key])=>key===metric)?.[1]);
   const pointLabel = point => {
@@ -65,28 +80,28 @@ function UsageCurve({ series, mode, metric }) {
   const caption = metric==="cost" ? tr("费用和占比仅含已定价部分。") :
     mode==="cumulative" ? tr("累计曲线汇总所选年份内已记录的 Token。") : tr("无记录的日期留空；周用量汇总该周已有记录。");
   return <>
-    <div className="token-curve-scroll"><svg className="token-curve" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={mode === "weekly" ? tr("每周{0}曲线", label) : mode === "cumulative" ? tr("累计{0}曲线", label) : tr("每日{0}曲线", label)} onMouseLeave={()=>setHover(null)}>
+    <div className="token-curve-scroll"><svg className="token-curve" viewBox={`0 0 ${width} ${height}`} role="group" aria-label={mode === "weekly" ? tr("每周{0}曲线", label) : mode === "cumulative" ? tr("累计{0}曲线", label) : tr("每日{0}曲线", label)} onMouseLeave={()=>setHoveredDate(null)}>
       <defs>
         <linearGradient id="token-curve-fill" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="var(--success)" stopOpacity="0.18" />
           <stop offset="100%" stopColor="var(--success)" stopOpacity="0.01" />
         </linearGradient>
       </defs>
-      {[0,.5,1].map(fraction => <g key={fraction}>
-        <line x1={left} x2={width-16} y1={y(max*fraction)} y2={y(max*fraction)} className="token-grid-line" />
-        <text x={left-12} y={y(max*fraction)+4} textAnchor="end">{metric==="cost" ? usd(max*fraction) : compactTokens(max*fraction, locale)}</text>
-      </g>)}
+      {ticks.map(value => <line key={value} x1={left} x2={width-16} y1={y(value)} y2={y(value)} className="token-grid-line" />)}
+      <g ref={tickLabels} className="token-curve-labels" textAnchor="end">
+        {ticks.map(value => <text key={value} x={left-12} y={y(value)+4}>{metric==="cost" ? usd(value) : compactTokens(value, locale)}</text>)}
+      </g>
       {areaPath && <path d={areaPath} fill="url(#token-curve-fill)" />}
       {point && <line x1={x(hover)} x2={x(hover)} y1={top} y2={height-bottom} className="token-curve-guide" />}
       <path d={path} className="token-curve-line" />
-      {series.map((point,index) => point.value === null ? null : <g key={point.date} onMouseEnter={()=>setHover(index)}>
+      {series.map((point,index) => point.value === null ? null : <g key={point.date} onMouseEnter={()=>setHoveredDate(point.date)}>
         <circle cx={x(index)} cy={y(point.value)} r={10} className="token-curve-hit" />
         <circle cx={x(index)} cy={y(point.value)} r={hover===index ? 5 : 2.5} tabIndex={0}
           className="token-curve-dot" role="img" aria-label={pointLabel(point)}
-          onFocus={()=>setHover(index)} onBlur={()=>setHover(null)} />
+          onFocus={()=>setHoveredDate(point.date)} onBlur={()=>setHoveredDate(null)} />
       </g>)}
       {[0,Math.floor((series.length-1)/2),series.length-1].filter((n,index,items)=>n>=0&&items.indexOf(n)===index)
-        .map(index=><text key={index} x={x(index)} y={height-8} textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
+        .map(index=><text key={index} x={x(index)} y={height-8} direction="ltr" textAnchor={index===0 ? "start" : index===series.length-1 ? "end" : "middle"}>{series[index]?.date.slice(5).replace("-","/")}</text>)}
     </svg></div>
     <p className="token-chart-caption" aria-live="polite">{point ? pointLabel(point) : caption}</p>
   </>;
@@ -130,6 +145,14 @@ export function TokenUsagePanel({ onConfirm }) {
       const value = await api("/token-usage",body);
       if (mounted.current && generation.current === request) {
         setData(value);
+        // A cleared or refreshed snapshot can remove filter options. Do not
+        // retain invisible selections that would hide newly collected records.
+        const rows = value.snapshot?.days || [];
+        const currentYear = (value.snapshot?.today || localToday()).slice(0, 4);
+        setYear(previous => previous === currentYear || rows.some(row => row.date.startsWith(previous + "-")) ? previous : "");
+        setModel(previous => previous === "all" || rows.some(row => row.model === previous) ? previous : "all");
+        setSource(previous => previous === "all" || rows.some(row => row.source === previous) ? previous : "all");
+        setClient(previous => previous === "all" || rows.some(row => usageClient(row) === previous) ? previous : "all");
         if (body || !mutationError.current) { mutationError.current=false; setError(""); }
       }
       return value;

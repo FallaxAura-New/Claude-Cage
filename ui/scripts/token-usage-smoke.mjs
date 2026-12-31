@@ -95,9 +95,13 @@ try {
   await day.click();
   await page.keyboard.press("ArrowUp");
   assert.equal(await page.locator(":focus").getAttribute("id"),"token-day-2026-11-15");
+  const dateTicks=()=>main.locator(".token-curve > text").allTextContents();
   for(const [label,curve] of [["每周","每周全部 Token曲线"],["累计总量","累计全部 Token曲线"],["每天","每日全部 Token曲线"]]){
     await main.getByRole("button",{name:label,exact:true}).click();
     await main.getByRole("group",{name:curve,exact:true}).waitFor();
+    const ticks=await dateTicks();
+    assert.equal(ticks[0],label==="每周"?"07/20":"07/31");
+    assert.equal(ticks.at(-1),"11/16");
   }
   if(output) {
     await page.locator(".settings-content").evaluate(el=>el.scrollTop=0);
@@ -159,6 +163,39 @@ try {
   assert.ok(await dailyCurve.isVisible(),"the curve must survive a refresh that removes the hovered point");
   assert.equal(await guide.count(),0);
   assert.equal(await caption.textContent(),"无记录的日期留空；周用量汇总该周已有记录。");
+  // Large compact labels such as 7509.5万 must stay inside the chart after a refresh.
+  stored.snapshot.days=["2026-11-15","2026-11-16"].map((date,i)=>({
+    date, model:"claude-sonnet-4-6", client:"terminal", source:"default", requests:1, input_tokens:75095000-i,
+  }));
+  await page.clock.fastForward(15000);
+  await dailyCurve.getByRole("img",{name:/75,095,000/}).waitFor();
+  assert.deepEqual(await dateTicks(),["11/14","11/15","11/16"]);
+  // The chart's dates still run left to right in a right-to-left interface.
+  for(const direction of ["rtl","ltr"]) {
+    await page.evaluate(dir=>{document.documentElement.dir=dir;},direction);
+    const clipped=await dailyCurve.locator("text").evaluateAll(labels=>
+      labels.filter(label=>{
+        const {x,width}=label.getBBox();
+        return x<0 || x+width>label.ownerSVGElement.viewBox.baseVal.width;
+      }).map(label=>label.textContent));
+    assert.deepEqual(clipped,[],`usage labels extend past the chart in ${direction}`);
+  }
+  // A backfilled date changes the horizontal scale, not the focused record.
+  const focused=dailyCurve.getByRole("img",{name:/^2026-11-15，/});
+  await focused.focus();
+  stored.snapshot.days.unshift({...dayRow,date:"2026-11-14"},{...dayRow,date:"2024-12-31"});
+  await page.clock.fastForward(15000);
+  await dailyCurve.getByRole("img",{name:/^2026-11-14，/}).waitFor();
+  assert.match(await caption.textContent(),/^2026-11-15，/);
+  assert.equal(await guide.getAttribute("x1"),await focused.getAttribute("cx"));
+  const year=main.getByRole("combobox",{name:"统计年份",exact:true});
+  await year.click();
+  await page.getByRole("option",{name:"2024 年",exact:true}).click();
+  assert.equal(await main.locator("button.token-cell").count(),366);
+  assert.deepEqual(await dateTicks(),["12/30","12/31"]);
+  assert.equal(await dailyCurve.getByRole("img").count(),1);
+  await year.click();
+  await page.getByRole("option",{name:"2026 年",exact:true}).click();
   const sample = {date:"2026-11-15", model:"provider/local", client:"ide", source:"default", requests:1,
     input_tokens:1e6,output_tokens:1e6,cache_read_input_tokens:1e6,cache_creation_input_tokens:3e6,cache_write_5m:1e6,cache_write_1h:2e6};
   stored.snapshot.days=[sample,{...sample,date:dayRow.date,client:"terminal",model:"claude-sonnet-4-6"}];
@@ -240,6 +277,9 @@ try {
   await main.getByText(/^尚无可统计的 Token 记录/).waitFor();
   assert.equal(operations.filter(op=>op.action==="clear").length,1);
   assert.equal(await totals.locator("dd").first().textContent(),"0");
+  assert.equal((await dateTicks())[0],"01/01");
+  assert.equal((await dateTicks()).at(-1),"11/16");
+  assert.equal(await main.locator(".token-curve-dot").count(),0);
   assert.deepEqual(errors,[]);
   console.log("PASS: heatmap and curves, entrypoint distribution and filtering, matching request totals, five-part USD estimates, missing rates, stale edits, keyboard popup selection, day navigation, 375px/200% layout, pause persistence, retry, removal of a hovered point on refresh, clear/cancel and empty state.");
 }finally{await browser.close();}

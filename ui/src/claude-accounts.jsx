@@ -9,6 +9,7 @@ import { activeInterfaceLanguage, translate, useTranslation } from "./interface-
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { AccountPrivacyToggle, accountCaption, useAccountPrivacy } from "./account-privacy";
 import { accountRedactor, showText } from "./account-privacy-state.mjs";
+import { canSelectDefaultAccount, cardDefaultAccountAction } from "./claude-account-default.mjs";
 import { isWindowVisible, subscribeWindowVisibility, useWindowVisibility } from "./window-visibility";
 
 // Ordinary reads never start an upstream usage query.
@@ -337,6 +338,12 @@ function ProfileCard({ accountBrowsers, isDefault, profile, index, total, reorde
   const fromTerminal = profile.source === "default";
   const isDraft = !fromTerminal && !profile.email && ["pending", "signed_out", "duplicate"].includes(profile.status);
   const bound = !fromTerminal && !!profile.email;
+  const defaultAction = cardDefaultAccountAction(profile, isDefault);
+  const defaultActionReason = defaultAction?.reason === "code_unlinked"
+    ? tr("请先授权 Code，再设为默认账号")
+    : defaultAction?.reason === "not_ready"
+      ? tr("请先重新登录，再设为默认账号")
+      : undefined;
   const identityChanged = bound && profile.status === "changed";
   const loginDisabled = busy || !!environment || active > 0;
   const savedLabel = label.trim() || profile.email;
@@ -438,9 +445,16 @@ function ProfileCard({ accountBrowsers, isDefault, profile, index, total, reorde
             {!hideNames && <div><dt>{tr("Cage ID")}</dt><dd><code dir="ltr">{profile.id}</code></dd></div>}
             {!hideNames && <div><dt>{tr("Claude 邮箱")}</dt><dd>{profile.email ? <bdi>{profile.email}</bdi> : "—"}</dd></div>}
           </dl>
-          {bound && <button type="button" className="text-button" disabled={loginDisabled || hideNames}
-            title={hideNames ? tr("请先显示账号名以确认接续账号。") : active > 0 ? tr("请先关闭该账号的终端，再更换账号") : undefined}
-            onClick={() => perform(() => prepareReplacement(profile))}>{tr("更换账号")}</button>}
+          {(defaultAction || bound) && (
+            <div className="claude-account-summary-actions">
+              {defaultAction && <button type="button" className="text-button" disabled={busy || defaultAction.disabled}
+                title={defaultActionReason}
+                onClick={() => perform(() => change({ action: "default", id: profile.id }))}>{tr("设为默认账号")}</button>}
+              {bound && <button type="button" className="text-button" disabled={loginDisabled || hideNames}
+                title={hideNames ? tr("请先显示账号名以确认接续账号。") : active > 0 ? tr("请先关闭该账号的终端，再更换账号") : undefined}
+                onClick={() => perform(() => prepareReplacement(profile))}>{tr("更换账号")}</button>}
+            </div>
+          )}
         </div>
         {!hideNames && <AccountNameForm profile={profile} busy={busy} perform={perform} change={change} />}
         <form className="claude-account-setting-form" onSubmit={event => { event.preventDefault(); perform(() => change({action:"update",id:profile.id,handoff_group:group})); }}>
@@ -517,8 +531,9 @@ export function ClaudeAccountsPanel({ loginInBrowser, openDefaultDesktop, restor
   const windowVisible = useWindowVisibility();
   const [actionError, setActionError] = useState("");
   const [dragState, setDragState] = useState(null);
+  const language = activeInterfaceLanguage();
   const redact = useMemo(() => store.hideNames ? accountRedactor({ accounts, detected,
-    values: [[accountLabel, tr("Claude 账号")]] }, tr) : showText, [store.hideNames, accounts, detected, accountLabel, tr]);
+    values: [[accountLabel, tr("Claude 账号")]] }, tr) : showText, [store.hideNames, accounts, detected, accountLabel, tr, language]);
   const reorderable = accounts?.length > 1;
   const codeAccounts = accounts?.filter(a => a.email) || [];
   const selectedDefault = store.defaultAccount === "auto" || codeAccounts.some(a => a.id === store.defaultAccount)
@@ -783,7 +798,7 @@ export function ClaudeAccountsPanel({ loginInBrowser, openDefaultDesktop, restor
             value={selectedDefault} aria-disabled={busy}
             onValueChange={id => perform(() => load({ action: "default", id }))}>
             {!selectedDefault && <option value="" disabled>{tr("选择账号")}</option>}
-            {codeAccounts.map(a => <option key={a.id} value={a.id} disabled={a.status !== "ready" || a.code_unlinked}>
+            {codeAccounts.map(a => <option key={a.id} value={a.id} disabled={!canSelectDefaultAccount(a)}>
               {accountCaption(a, store.hideNames, tr)}
             </option>)}
             <option value="auto">{tr("自动选择账号")}</option>
@@ -836,7 +851,7 @@ export function ClaudeAccountsPanel({ loginInBrowser, openDefaultDesktop, restor
     {(actionError || error) && <p className="account-error" role="alert">{redact(actionError || error)}</p>}
     {!enrollmentID && loginNotice && <p className="claude-profile-note" role="status">{redact(localizeBackendMessage(loginNotice, tr))}</p>}
     {detectionError && <p className="account-error" role="alert">{redact(localizeBackendMessage(detectionError, tr))}</p>}
-    {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{redact(usageUnavailable)}</p>}
+    {usageUnavailable && !environment && <p className="claude-profile-note" role="status">{redact(localizeBackendMessage(usageUnavailable, tr))}</p>}
     {!running ? <p className="claude-profile-note">{tr("启动 Cage 环境后可检测普通终端的登录，也可登录新账号。")}</p> :
       detectionStatus === "offline" ? <p className="claude-profile-note">{tr("工作环境就绪后可检测和登录账号。")}</p> :
       detectionStatus === "signed_out" && !accounts?.length && <p className="claude-profile-note">{tr("普通终端尚未登录 Claude 订阅。可在其中运行") + " "}<code>claude auth login</code>{tr("，登录后会在这里出现。")}</p>}

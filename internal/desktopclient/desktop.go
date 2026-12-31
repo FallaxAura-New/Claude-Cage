@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 )
 
 // Launcher shares the authenticated startup and update protocol. Only the full
@@ -512,6 +513,15 @@ func (l Launcher) StartControllerExecutable(ctx context.Context, configPath, exe
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
+	}
+	// A detached controller cannot report a settings error to its caller.
+	// Check only a new local workload, after looking for a live controller.
+	if !l.clientOnly {
+		if err := CheckWorkbenchPreferences(profile); err != nil {
+			if required, _ := storagepath.NeedsRecovery(profile); !required {
+				return nil, false, err
+			}
+		}
 	}
 	if err := StartDetached(WindowHidden, func() *exec.Cmd {
 		cmd := exec.Command(exe, "log-relay", "controller")

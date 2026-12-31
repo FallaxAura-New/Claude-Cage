@@ -600,6 +600,7 @@ function Environment({ context, refresh, children }) {
     migrate: local && gateway ? () => { setMigrating(true); openSidebar(); } : undefined,
     reconnectLocal: gateway ? () => act("local", () => requestTarget("local", { cancelled: true })) : undefined,
   };
+  const openingLocal = defaultLocal && !error && candidate?.connection?.state !== "failed" && !expanded;
   const showBackground =
     gateway &&
     !local &&
@@ -667,6 +668,11 @@ function Environment({ context, refresh, children }) {
         inert={modalOpen || undefined}
         data-environment-dialog={modalOpen || undefined}
       >
+        {!ready && !openingLocal && (
+          <div className="environment-picker-header">
+            <div className="startup-language-slot"><LanguageSettings compact /></div>
+          </div>
+        )}
         {showHosts && (
           <aside
             className="workspace-sidebar ssh-sidebar"
@@ -880,13 +886,10 @@ function Environment({ context, refresh, children }) {
         )}
         {ready ? (
           <div className="client-workbench">{children}</div>
-        ) : defaultLocal && !error && candidate?.connection?.state !== "failed" && !expanded ? (
+        ) : openingLocal ? (
           <div className="client-loading" role="status">{tr("正在打开 Cage 工作台…")}</div>
         ) : (
           <main className="environment-picker">
-            <div className="environment-picker-header">
-              <div className="startup-language-slot"><LanguageSettings compact /></div>
-            </div>
             <div className="environment-picker-body">
               <img className="environment-logo" src={logo} alt="" />
               <h1>
@@ -1000,7 +1003,7 @@ function Environment({ context, refresh, children }) {
           }
         >
           <div className="ssh-dialog-body">
-            <p>{tr("移除“")}{remove.name}{tr("”的本机连接配置？云端文件和任务会保留。")}</p>
+            <p>{tr("移除“{0}”的本机连接配置？云端文件和任务会保留。", remove.name)}</p>
             {error && <p role="alert">{tr(error)}</p>}
           </div>
         </Modal>

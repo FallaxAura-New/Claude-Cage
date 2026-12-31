@@ -460,8 +460,7 @@ export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunn
             aria-label={page.unsupported ? undefined : tr("打开 {0}", page.title)}
           >
             <PluginPageIcon key={page.icon} src={page.icon} />
-            {page.title}
-            {page.unsupported && <small>{tr("此环境不支持")}</small>}
+            <span>{page.title}{page.unsupported && <small> {tr("此环境不支持")}</small>}</span>
             {isRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
           </button>
           {isRunning && onDesktopStop && (

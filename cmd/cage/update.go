@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -36,36 +37,38 @@ func parseHostUpdateArgs(args []string) (hostUpdateOptions, error) {
 }
 
 func runHostUpdate(ctx context.Context, config string, opts hostUpdateOptions, stdin, stdout, stderr *os.File) error {
-	fmt.Fprintln(stderr, "正在检查 Cage 应用更新…")
+	text := hostUpdateText(filepath.Dir(config))
+	fmt.Fprintln(stderr, text("正在检查 Cage 应用更新…"))
 	release, err := managed.Updater().Check(ctx, config)
 	if err != nil {
-		return hostCheckError(release, err)
+		return hostCheckError(release, text.DisplayError(err), text)
 	}
 	if release.Phase == "current" {
-		fmt.Fprintf(stdout, "Cage %s 已是当前更新通道的最新版本。\n", release.CurrentVersion)
+		fmt.Fprintf(stdout, text("Cage %s 已是当前更新通道的最新版本。")+"\n", release.CurrentVersion)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Cage %s 可升级到 %s。\n", release.CurrentVersion, release.LatestVersion)
+	fmt.Fprintf(stdout, text("Cage %s 可升级到 %s。")+"\n", release.CurrentVersion, release.LatestVersion)
 	if opts.check {
 		return nil
 	}
-	return installHostUpdate(ctx, config, release, stdin, stdout, stderr, opts.assumeYes)
+	err = installHostUpdate(ctx, config, release, stdin, stdout, stderr, opts.assumeYes, text)
+	return text.DisplayError(err)
 }
 
-func hostCheckError(release appupdate.State, err error) error {
+func hostCheckError(release appupdate.State, err error, text func(string) string) error {
 	if at, parseErr := time.Parse(time.RFC3339, release.RetryAt); parseErr == nil {
-		return fmt.Errorf("%w。可于 %s 后重试，也可以查看发行说明和下载地址 https://github.com/%s/releases", err, at.Local().Format(time.DateTime+" MST"), catalog.Repository)
+		return fmt.Errorf(text("%w。可于 %s 后重试，也可以查看发行说明和下载地址 %s"), err, at.Local().Format(time.DateTime+" MST"), "https://github.com/"+catalog.Repository+"/releases")
 	}
 	return err
 }
 
-func confirmHostUpdate(ctx context.Context, in *os.File, out io.Writer, prompt string, assumeYes bool) error {
+func confirmHostUpdate(ctx context.Context, in *os.File, out io.Writer, prompt string, assumeYes bool, text func(string) string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	fmt.Fprint(out, prompt)
 	if assumeYes {
-		fmt.Fprintln(out, "（已使用 --yes 确认）")
+		fmt.Fprintln(out, text("（已使用 --yes 确认）"))
 		return nil
 	}
 	display, ok := out.(*os.File)
@@ -93,7 +96,7 @@ func confirmHostUpdate(ctx context.Context, in *os.File, out io.Writer, prompt s
 
 // Downloads can produce a progress event for each block. Keep redirected
 // terminal logs small while still reporting retries and all phase changes.
-func hostUpdateProgress(out io.Writer) func(appupdate.State) {
+func hostUpdateProgress(out io.Writer, text func(string) string) func(appupdate.State) {
 	lastPhase, lastMessage, lastStep := "", "", -1
 	return func(state appupdate.State) {
 		step := -1
@@ -104,7 +107,8 @@ func hostUpdateProgress(out io.Writer) func(appupdate.State) {
 			return
 		}
 		lastPhase, lastMessage, lastStep = state.Phase, state.Message, step
-		message := workbench.HostCLIDiagnostic(state.Message)
+		// Preserve raw status for progress coalescing. Only translate terminal output.
+		message := workbench.HostCLIDiagnostic(text(state.Message))
 		if message == "" {
 			return
 		}

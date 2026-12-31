@@ -578,12 +578,12 @@ button.large {
   background: linear-gradient(145deg, #c69608, #a47800); color: #fff; cursor: pointer;
   box-shadow: 0 2px 6px rgb(164 120 0 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.25);
 }
-.app-update-button:hover:not(:disabled) {
+.app-update-button:hover:not(:disabled, [aria-disabled="true"]) {
   background: linear-gradient(145deg, #d19f0a, #b08100);
   box-shadow: 0 3px 10px rgb(164 120 0 / 0.38), inset 0 1px 0 rgb(255 255 255 / 0.28);
 }
 .app-update-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.app-update-button:disabled { opacity: 1; cursor: progress; }
+.app-update-button:disabled, .app-update-button[aria-disabled="true"] { opacity: 1; cursor: progress; }
 .app-update-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .app-update-ring circle { fill: none; stroke-width: 2; }
 .app-update-ring-track { stroke: #ffffff40; }
@@ -603,7 +603,7 @@ button.large {
   .app-update-ring-value { transition: none; }
 }
 .browser-download-panel {
-  position: fixed; z-index: 36; top: 56px; right: 12px;
+  position: fixed; z-index: 36; top: 56px;
   display: flex; flex-direction: column; width: min(380px, calc(100vw - 24px));
   border: 1px solid var(--line); border-radius: var(--radius-lg);
   background: var(--paper); color: var(--ink); box-shadow: var(--shadow-lg);
@@ -611,7 +611,7 @@ button.large {
   animation: popover-in 150ms var(--ease-out);
 }
 .browser-download-heading { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--line); }
-.browser-download-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--strong); }
+.browser-download-heading h2 { margin: 0; overflow-wrap: anywhere; font-size: 1rem; font-weight: 600; color: var(--strong); }
 .browser-download-list { max-height: 520px; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px 8px; }
 .browser-download-item { position: relative; display: flex; gap: 12px; padding: 10px; border-radius: 8px; transition: background-color var(--duration-fast) var(--ease-out); }
 .browser-download-item:hover { background: var(--chrome); }
@@ -620,15 +620,21 @@ button.large {
 .browser-download-content { flex: 1; min-width: 0; }
 .browser-download-content > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9286rem; font-weight: 500; color: var(--strong); }
 .browser-download-item p { margin: 4px 0; font-size: 0.8571rem; color: var(--muted); overflow-wrap: anywhere; }
-.download-status { display: flex; align-items: baseline; gap: 8px; }
-.download-state { flex: none; }
+.download-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.download-state { max-width: 100%; }
 .browser-download-item .download-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; user-select: text; font-size: 0.7857rem; }
 .browser-download-item progress { display: block; width: 100%; height: 4px; margin: 8px 0; accent-color: var(--accent); }
 .browser-download-item [role="status"] { color: var(--danger, #b42318); }
 .download-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
-.browser-download-item .download-text-action { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; border-radius: 2px; background: transparent; color: var(--strong); font-size: 0.8571rem; }
+.browser-download-item .download-text-action {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 3px 0; border: 0; border-radius: 2px; background: transparent;
+  color: var(--strong); font-size: 0.8571rem; white-space: normal;
+  overflow-wrap: anywhere; text-align: start;
+}
 .browser-download-item .download-text-action:hover { text-decoration: underline; }
-.download-actions .download-reveal { width: 26px; height: 26px; margin-left: auto; }
+.download-actions .download-reveal { width: 26px; height: 26px; margin-inline-start: auto; }
+.browser-download-notice { margin: 0; padding: 10px; color: var(--muted); overflow-wrap: anywhere; }
 .browser-download-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--muted); }
 .browser-download-empty strong { color: var(--strong); font-size: 0.9286rem; font-weight: 500; }
 .browser-download-empty p { margin: 0; font-size: 0.8571rem; }
@@ -705,6 +711,12 @@ button.large {
 }
 .xterm .xterm-viewport {
   background: transparent !important;
+}
+.terminal-host .xterm .composition-view {
+  background: var(--terminal-bg, var(--paper));
+  color: var(--terminal-fg, var(--ink));
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .terminal-note {
   position: absolute;
@@ -915,22 +927,31 @@ button.large {
   color: var(--ink);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
   animation: modal-enter 180ms var(--ease-out);
 }
 .modal.wide {
   width: min(760px, 100%);
 }
+.modal-confirmation:has(.modal-footer > button:nth-child(3)) {
+  width: min(100%, clamp(500px, 41rem, 760px));
+}
 .modal-head {
-  height: 58px;
+  min-height: 58px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 18px 0 22px;
+  gap: 10px;
+  padding-block: 10px;
+  padding-inline: 22px 18px;
   border-bottom: 1px solid var(--line);
   flex: none;
 }
 .modal h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   font-size: 1.2143rem;
   font-weight: 620;
   margin: 0;
@@ -947,6 +968,7 @@ button.large {
 .modal-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
   padding: 14px 22px;
   border-top: 1px solid var(--line);
@@ -954,6 +976,11 @@ button.large {
   flex: none;
 }
 .modal-footer button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   font-size: 0.8571rem;
 }
 .save-note {
@@ -968,10 +995,18 @@ button.large {
 }
 .modal-footer .save-note {
   margin-inline-end: auto;
+  overflow-wrap: anywhere;
 }
 .modal-body {
   padding: 22px;
   overflow: auto;
+}
+/* A short window can be smaller than the heading and actions combined.
+   Keep the confirmation in one scroll area. Forms keep their own scroller. */
+.modal-confirmation > .modal-body {
+  flex: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 .modal-body > p {
   line-height: 1.8;
@@ -1668,12 +1703,27 @@ svg {
 .sidebar-top .icon-button {
   color: var(--muted);
 }
+.sidebar-top .browser-download-button {
+  margin-inline-start: auto;
+}
 .sidebar-navigation {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  overflow-y: auto;
   gap: 2px;
   padding: 8px 0 10px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line-subtle);
+}
+.sidebar-navigation > .sidebar-link,
+.sidebar-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.sidebar-navigation > .sidebar-link > svg {
+  flex: none;
 }
 .sidebar-nav-divider {
   height: 1px;
@@ -1746,7 +1796,8 @@ svg {
 }
 .sidebar-scroll {
   flex: 1;
-  min-height: 0;
+  /* Keep the project heading and a row reachable even with long navigation labels. */
+  min-height: min(96px, 25vh);
   overflow-y: auto;
   overflow-x: clip;
   margin-inline-end: -12px;
@@ -2379,6 +2430,7 @@ svg {
   white-space: normal;
 }
 .sidebar-bottom {
+  grid-template-columns: minmax(0, 1fr);
   padding: 8px 0 10px;
   border-top: 1px solid var(--line-subtle);
   display: grid;
@@ -2591,6 +2643,7 @@ svg {
    starts (system picker, errors) grows downwards instead of re-centring the
    logo and title. */
 .welcome-content:has(> .welcome-status) {
+  min-width: 0;
   align-self: start;
   margin-top: clamp(0px, 100vh - 535px, 50vh - 195px);
 }
@@ -2631,6 +2684,10 @@ svg {
 .welcome-status > .onboarding-steps {
   margin: 0;
 }
+.welcome-status > .welcome-subtitle {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 .welcome-subtitle {
   font-size: 0.9286rem;
   line-height: 1.65;
@@ -2638,7 +2695,8 @@ svg {
   color: var(--muted);
 }
 .start-project-box {
-  text-align: left;
+  container: start-project / inline-size;
+  text-align: start;
   border: 1px solid var(--line);
   border-radius: 15px;
   background: var(--paper);
@@ -2701,10 +2759,22 @@ svg {
 }
 .start-project-row .primary {
   flex: none;
+  max-width: 50%;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   border-radius: 9px;
   padding: 8px 16px;
   min-height: 38px;
   font-size: 0.9286rem;
+}
+.start-project-row .primary > svg {
+  flex: none;
+}
+/* Give the action its own line when the card is narrow or text is enlarged. */
+@container start-project (max-width: 24rem) {
+  .start-project-row { flex-direction: column; align-items: stretch; }
+  .start-project-row .primary { max-width: 100%; }
 }
 .environment-shield-badge {
   width: 40px;
@@ -2764,10 +2834,37 @@ svg {
   font-size: 0.8571rem;
   color: var(--muted);
 }
+/* Keep Cancel and the destructive action visible at larger text sizes. */
+.modal:has(.project-form) {
+  width: min(100%, max(500px, 35rem));
+  overflow-wrap: anywhere;
+}
+.modal:has(.project-form) .modal-head {
+  min-height: 58px;
+  height: auto;
+  padding-block: 8px;
+}
+.modal:has(.project-form) .modal-footer,
+.project-remove-actions {
+  flex-wrap: wrap;
+}
+.modal:has(.project-form) .modal-footer .save-note {
+  min-width: min(100%, 8rem);
+}
+.modal:has(.project-form) .modal-footer button,
+.project-form button:not(.icon-button) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .project-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.project-form > p,
+.project-remove-confirm p {
+  text-wrap: pretty;
 }
 .project-form > label {
   font-size: 0.9286rem;
@@ -3210,9 +3307,17 @@ svg {
   .modal-scrim {
     padding: 12px;
   }
+  .modal {
+    max-height: calc(100dvh - 24px);
+  }
+  .modal-head {
+    padding-inline: 12px;
+  }
+  .modal-confirmation > .modal-body {
+    padding: 16px 12px;
+  }
   .modal-footer {
     padding: 12px;
-    flex-wrap: wrap;
   }
   .modal-footer .save-note {
     flex-basis: 100%;
@@ -3236,10 +3341,12 @@ svg {
   align-items: center;
   gap: 13px;
   min-width: 0;
-  text-align: left;
+  text-align: start;
 }
 .environment-summary-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 3px;
   min-width: 0;
 }
@@ -3247,10 +3354,7 @@ svg {
   color: var(--strong);
   font-weight: 560;
   font-size: 1rem;
-  /* One line: the button beside it changes width while the environment starts. */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 .environment-summary small {
   color: var(--muted);

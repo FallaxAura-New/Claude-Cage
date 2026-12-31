@@ -108,7 +108,7 @@ func (s *Server) openProject(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	} else if activateLocal {
 		preferences.Workspace = workspace
-		if err = writePrivate(filepath.Join(s.profile, "workbench.json"), preferences); err != nil {
+		if err = s.savePreferences(preferences); err != nil {
 			requestError(w, err)
 			return
 		}
@@ -183,6 +183,7 @@ func startProjectTransport(cmd *exec.Cmd, path string, owner *reversesshfs.Owner
 		_ = share.transport.Close()
 		return nil, err
 	}
+	reversesshfs.KeepFullSpeed(cmd.Process)
 	go func() {
 		defer close(share.done)
 		if owner != nil {
@@ -524,7 +525,7 @@ func (s *Server) restoreProjectShares() {
 		s.mu.Unlock()
 		if next.Workspace == "" {
 			next.Workspace = firstRestored
-			if err := writePrivate(filepath.Join(s.profile, "workbench.json"), next); err == nil {
+			if err := s.savePreferences(next); err == nil {
 				s.mu.Lock()
 				if s.preferences.Workspace == "" {
 					s.preferences.Workspace = firstRestored

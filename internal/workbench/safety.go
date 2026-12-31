@@ -87,6 +87,8 @@ type guestObservation struct {
 	DoTConnected           *bool               `json:"dot_connected,omitempty"`
 	Resolvers              resolverObservation `json:"resolvers,omitempty"`
 	IPv6GlobalAddresses    *int                `json:"ipv6_global_addresses,omitempty"`
+	ProxyEnvPresent        []string            `json:"proxy_env_present,omitempty"`
+	ForbiddenProxyPorts    []int               `json:"forbidden_proxy_ports,omitempty"`
 }
 type resolverObservation struct {
 	Count    *int  `json:"count"`
@@ -284,7 +286,7 @@ func (s *Server) finishLocationProbe(ctx context.Context, observed *cage.GateSta
 			s.monitorCancel()
 		}
 		s.mu.Unlock()
-		if state == cage.CheckUnknown {
+		if state == cage.CheckUnknown || reason == exitpolicy.StaticIPMismatch {
 			s.scheduleNetworkRecovery(closed)
 		}
 	}
@@ -1045,6 +1047,26 @@ type supersededCheckFailure string
 func (e supersededCheckFailure) Error() string { return string(e) }
 func (supersededCheckFailure) Unwrap() error   { return cage.ErrObservationSuperseded }
 
+// A recheck can replace the original closure while the address still
+// differs. Only its own report may renew that retry. A configuration or
+// policy failure in another check still requires intervention.
+func staticMismatchOnly(report *cage.SafetyReport, owned cage.GateStatus) bool {
+	if report == nil || report.RunID != owned.RunID || report.Configuration != owned.Configuration || report.CheckID != owned.CheckID {
+		return false
+	}
+	mismatch := false
+	for _, check := range report.Checks {
+		if !check.Critical || check.State == cage.CheckPassed {
+			continue
+		}
+		if check.ID != "exit_consistency" || check.State != cage.CheckFailed || check.Evidence != exitpolicy.StaticIPMismatch {
+			return false
+		}
+		mismatch = true
+	}
+	return mismatch
+}
+
 // finishSafetyCheck closes only the checking authorization the run still owns.
 // When a newer transition already replaced it, the run returns the superseded
 // sentinel while keeping its own first failure available to the job and log.
@@ -1070,6 +1092,15 @@ func (s *Server) finishSafetyCheck(client *cage.GateClient, owned cage.GateStatu
 		}
 		if e == nil {
 			s.publishGate(closed)
+			s.mu.Lock()
+			// finishNetworkRecovery advances the existing automatic retry.
+			job := s.jobs.snapshot()
+			automatic := job.Running && job.Kind == "network-recovery" && s.recovery.staticExit == boundIPObserved
+			retry := !automatic && staticMismatchOnly(s.safety.Report, owned)
+			s.mu.Unlock()
+			if retry {
+				s.scheduleRecovery(closed, true)
+			}
 		}
 	}
 	s.mu.Lock()
@@ -1300,8 +1331,21 @@ func (s *Server) checkNetwork(repair bool) (returned error) {
 			}
 			set("filesystem_boundary", cage.CheckFailed, evidence, remedy)
 		}
-		if after.PolicyVerified && networkLayout && after.Configuration == cfg.Fingerprint() && !boundary.PublicConnected && after.Counters.TCPDenied > state.Counters.TCPDenied {
-			set("egress_policy", cage.CheckPassed, "运行中策略检查符合预期；未配置额外网卡；检查期间的公网 TCP 请求被 环境外网络层拒绝", "")
+		if !containerenv.Configured(s.profile) && (len(boundary.ProxyEnvPresent) > 0 || len(boundary.ForbiddenProxyPorts) > 0) {
+			var parts []string
+			if len(boundary.ProxyEnvPresent) > 0 {
+				parts = append(parts, "代理环境变量："+strings.Join(boundary.ProxyEnvPresent, ", "))
+			}
+			if len(boundary.ForbiddenProxyPorts) > 0 {
+				ports := make([]string, len(boundary.ForbiddenProxyPorts))
+				for i, port := range boundary.ForbiddenProxyPorts {
+					ports[i] = strconv.Itoa(port)
+				}
+				parts = append(parts, "代理监听端口："+strings.Join(ports, ", "))
+			}
+			set("egress_policy", cage.CheckFailed, "客机内检测到禁止的代理痕迹（"+strings.Join(parts, "；")+"）", "停止环境并重新启动；禁止在客机内设置代理环境变量或监听代理端口")
+		} else if after.PolicyVerified && networkLayout && after.Configuration == cfg.Fingerprint() && !boundary.PublicConnected && after.Counters.TCPDenied > state.Counters.TCPDenied {
+			set("egress_policy", cage.CheckPassed, "运行中策略检查符合预期；未配置额外网卡；检查期间的公网 TCP 请求被 环境外网络层拒绝；客机内未检出代理环境变量或代理监听端口", "")
 		}
 		hostReach, hostReachConfirmed := hostReachIssue(boundary, boundaryInput["proxy_port"] != nil)
 		if hostReach == "" && !boundary.ManagementConnected && after.Counters.PrivateDenied > state.Counters.PrivateDenied && s.managementRequiresSession(ctx) {
@@ -1572,7 +1616,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		// A packet helper can reconnect before the next GUI status tick. Its
 		// gate stays closed until a fresh check, even though the helper never
 		// exited and the new receipt is already available.
-		recheckClosed := state.Reason == "检查或监测授权已到期"
+		recheckClosed := state.Reason == "检查或监测授权已到期" || state.Reason == exitpolicy.StaticIPMismatch
 		if state.Mode == cage.GateClosed && recheckClosed && state.Report != nil {
 			s.mu.Lock()
 			pending := s.recovery.RunID == state.RunID && s.recovery.Epoch == state.Epoch &&
@@ -1581,6 +1625,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 			if !pending {
 				s.scheduleNetworkRecovery(state)
 			}
+		}
+		if state.Mode == cage.GateClosed && state.Report != nil {
+			s.probeBoundExit(ctx, client, state, probe)
 		}
 		return
 	}
@@ -1616,7 +1663,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 			timing.stage("exit_policy")
 			if result != cage.CheckPassed {
 				issue = message
-				recoverable = result == cage.CheckUnknown
+				recoverable = result == cage.CheckUnknown || message == exitpolicy.StaticIPMismatch
 			}
 		}
 	}

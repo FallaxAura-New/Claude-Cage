@@ -233,7 +233,7 @@ final class DispatchQueue {
 }
 ${part(src,"struct ConnectedDevice:", "final class DeviceWebBridge")}
 final class Probe {
-    var didBackground=true,lifecycleGeneration=0,showingWorkspace=true,connecting=false,generation=0,workspaceRevision=0
+    var didBackground=true,lifecycleGeneration=0,showingWorkspace=true,showingSettings=false,connecting=false,generation=0,workspaceRevision=0
     var status="",selectedDeviceID:String?="A",session:CMConnection?
     let linkQueue=DispatchQueue()
     var devices:[ConnectedDevice]=[]
@@ -249,7 +249,7 @@ final class Probe {
     ${part(src,"func handleForeground()", "func startPreview()")}
 }
 var connectingStatus:String?
-for mode in ["active","both","switch","leave","lateSwitch","lateLeave","inactive","replaced","switchBoth","home","forgotten"] {
+for mode in ["active","both","switch","leave","lateSwitch","lateLeave","inactive","replaced","switchBoth","home","forgotten","settingsExpired","settingsRestore"] {
     CMConnection.restored=nil
     let p=Probe()
     func item(_ id:String,_ ok:Bool)->ConnectedDevice{
@@ -260,7 +260,8 @@ for mode in ["active","both","switch","leave","lateSwitch","lateLeave","inactive
     let delegate=WorkspaceNavigation()
     p.navigationDelegates["B"]=delegate
     if mode=="home"{p.leaveWorkspace()}
-    HostKeychain.savedA=mode != "forgotten"
+    if mode.hasPrefix("settings"){p.showingSettings=true}
+    HostKeychain.savedA=mode != "forgotten" && mode != "settingsExpired"
     p.handleForeground(); p.linkQueue.flush()
     if mode=="switch" || mode=="switchBoth"{p.selectDevice("B")}
     if mode=="leave"{p.leaveWorkspace()}
@@ -272,7 +273,8 @@ for mode in ["active","both","switch","leave","lateSwitch","lateLeave","inactive
     if mode=="lateSwitch"{p.selectDevice("B")}
     if mode=="lateLeave"{p.leaveWorkspace()}
     DispatchQueue.main.flush(); p.linkQueue.flush()
-    let restore=mode=="both" || mode=="active"
+    if mode.hasPrefix("settings"){precondition(!p.showingSettings && (!p.showingWorkspace || p.selectedDeviceID=="A"),mode)}
+    let restore=mode=="both" || mode=="active" || mode=="settingsRestore"
     precondition((CMConnection.restored != nil)==(restore || mode.hasPrefix("late")),mode)
     if let c=CMConnection.restored{precondition(c.closed == !restore,mode)}
     precondition(!p.connecting && b.connection!.closed == !b.connection!.ok,mode)
@@ -355,6 +357,96 @@ do {
     precondition(response("/", 401) == .cancel)
     precondition(issued == 2 && failures == 1)
 }
+`, { swift: true });
+});
+
+test("iOS suppresses shake-to-undo only while the selected remote display is visible", { skip: process.platform !== "darwin" }, t => {
+  const src = readFileSync(join(here, "../ios/CageMobile/CageMobile.swift"), "utf8");
+  run(t, String.raw`
+import Foundation
+final class UIApplication {
+    static let shared = UIApplication()
+    var applicationSupportsShakeToEdit = true
+}
+struct Host: Equatable { let pin: String }
+final class CMConnection {
+    func close() {}
+}
+final class WKWebView {
+    func stopLoading() {}
+    var navigationDelegate: String?
+    var configuration: WKWebView { self }
+    var userContentController: WKWebView { self }
+    func removeScriptMessageHandler(forName: String) {}
+    func evaluateJavaScript(_ script: String) {}
+}
+${part(src, "struct ConnectedDevice:", "final class DeviceWebBridge")}
+final class Probe {
+    var devices: [ConnectedDevice] = [] { didSet { syncShakeToEdit() } }
+    var selectedDeviceID: String? { didSet { syncShakeToEdit() } }
+    var showingWorkspace = false { didSet { syncShakeToEdit() } }
+    var showingSettings = false { didSet { syncShakeToEdit() } }
+    var didBackground = false { didSet { syncShakeToEdit() } }
+    var session: CMConnection?
+    var selectedDevice: ConnectedDevice? { devices.first { $0.id == selectedDeviceID } }
+    var navigationDelegates: [String: AnyObject] = [:]
+    var workspaceRevision = 0
+    let linkQueue = DispatchQueue.main
+    private var remoteDisplayDevices: Set<String> = []
+    private var savedShakeToEdit: Bool?
+    func publishDevices() {}
+    ${part(src, "func setRemoteDisplayActive(", "func leaveWorkspace()")}
+    ${part(src, "func leaveWorkspace()", "func openArchivedSessions()")}
+    ${part(src, "func selectDevice(", "func nameDevice(")}
+    ${part(src, "func disconnectDevice(", "func disconnect()")}
+}
+func device(_ id: String) -> ConnectedDevice {
+    ConnectedDevice(id: id, name: id, host: Host(pin: id), connection: nil, webView: WKWebView())
+}
+// 1. Default shake-to-undo ON: suppressed only while active remote display is visible.
+UIApplication.shared.applicationSupportsShakeToEdit = true
+let p = Probe()
+p.devices = [device("A"), device("B")]
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Inactive device B reporting remoteDisplay must not suppress while A is shown.
+p.setRemoteDisplayActive("B", true)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Activating remote display on selected A suppresses shake-to-undo.
+p.setRemoteDisplayActive("A", true)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Opening settings restores; closing settings suppresses again.
+p.showingSettings = true
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.showingSettings = false
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Leaving workspace restores; re-selecting A suppresses again.
+p.leaveWorkspace()
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Backgrounding restores; foregrounding suppresses again.
+p.didBackground = true
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+p.didBackground = false
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+// Switching to B (which also has remoteDisplay active) keeps suppressed; turning off B restores.
+p.selectDevice("B")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.setRemoteDisplayActive("B", false)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// Disconnecting A while A is active restores shake-to-undo and drops A.
+p.selectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.disconnectDevice("A")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == true)
+// 2. If user already had shake-to-undo OFF, entering and leaving never turns it ON.
+UIApplication.shared.applicationSupportsShakeToEdit = false
+p.setRemoteDisplayActive("B", true)
+p.selectDevice("B")
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
+p.setRemoteDisplayActive("B", false)
+precondition(UIApplication.shared.applicationSupportsShakeToEdit == false)
 `, { swift: true });
 });
 

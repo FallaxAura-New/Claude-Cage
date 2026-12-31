@@ -79,6 +79,25 @@ try {
         await dialog.waitFor();
         return dialog;
       };
+      // The sidebar owns this dialog. Workbench commands must not reach the editor behind it.
+      await more.click();
+      await actionMenu.getByRole("menuitem", { name: "打开文件", exact: true }).click();
+      await editor.waitFor();
+      for (const native of [false, true]) {
+        const dialog = await openAppearance("alpha");
+        await page.keyboard.press("ArrowRight");
+        if (native) await page.evaluate(() => window.cageNativeAction("openProject"));
+        else await page.keyboard.press(`${modifier}+o`);
+        assert.equal(await page.getByRole("dialog").count(), 1, "Open Project must not stack another dialog");
+        assert.ok(await dialog.evaluate(node => node.contains(document.activeElement)));
+        if (native) await page.evaluate(() => { void window.cageNativeAction("closeTab"); });
+        else await page.keyboard.press(`${modifier}+w`);
+        await dialog.waitFor({ state: "detached" });
+        await page.waitForFunction(node => node === document.activeElement, await more.elementHandle());
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.deepEqual(await marker(alphaSection), [null, null]);
+        await editor.waitFor();
+      }
       let appearance = await openAppearance("alpha");
       await appearance.getByRole("radio", { name: "红色", exact: true }).check();
       await appearance.getByRole("button", { name: "取消", exact: true }).click();

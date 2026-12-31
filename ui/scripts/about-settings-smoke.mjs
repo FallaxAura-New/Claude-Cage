@@ -82,3 +82,42 @@ for (const platform of ["darwin", "windows", "linux"]) {
     console.log(`PASS: ${platform} About version, manual source/release checks, prerelease, native links, partial failure, unknown commit, cooldown, retry`);
   } finally { await browser.close(); }
 }
+
+// The source sentence has no space after the colon. Russian needs a space
+// there and a different word order for the number of new commits.
+{
+  const locale = "ru";
+  const ru = JSON.parse(await fs.readFile(new URL("../src/locales/ru.json", import.meta.url), "utf8"));
+  const build = { version: "0.1.7", commit: "a".repeat(40) };
+  const checkedAt = "2026-01-30T15:04:05Z";
+  const retryAt = new Date(Date.now() + 120000).toISOString();
+  const clientContext = { mode: "local", client_platform: "darwin", server_platform: "darwin" };
+  const { page, browser, errors } = await createWorkbench({
+    clientContext,
+    waitForReady: false,
+    clientRequest: async (route, path) => {
+      if (path === "/client/context") return route.fulfill({ json: clientContext });
+      if (path === "/client/language") return route.fulfill({ json: { language: locale, active: locale, system: "zh-CN" } });
+      if (path !== "/client/about") return route.fulfill({ json: {} });
+      if (route.request().method() === "GET") return route.fulfill({ json: build });
+      return route.fulfill({ json: {
+        build, checkedAt,
+        source: { status: "available", aheadBy: 1 },
+        release: { status: "failed", error: "更新源请求受限，请稍后重试", retryAt },
+      } });
+    },
+  });
+  try {
+    await page.getByRole("button", { name: ru["设置"], exact: true }).click();
+    await page.getByRole("navigation", { name: ru["设置分组"] }).getByRole("button", { name: ru["关于"], exact: true }).click();
+    const about = page.getByRole("region", { name: ru["关于 Cage"], exact: true });
+    await about.getByRole("button", { name: ru["检测更新"], exact: true }).click();
+    await about.getByRole("button", { name: ru["等待重试"], exact: true }).waitFor();
+    const [checked, retry] = await page.evaluate(times => times.map(value => new Date(value).toLocaleString("ru")), [checkedAt, retryAt]);
+    for (const expected of ["Новых коммитов в основной ветке: 1", `Время проверки: ${checked}`, `Проверку можно повторить после ${retry}`]) {
+      assert.equal(await about.getByText(expected, { exact: true }).count(), 1, expected);
+    }
+    assert.deepEqual(errors, []);
+    console.log("PASS: localized About check time, commit count and retry time");
+  } finally { await browser.close(); }
+}

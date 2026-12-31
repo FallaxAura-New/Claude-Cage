@@ -137,6 +137,7 @@ type claudeAccountManager struct {
 	defaultChecked  time.Time
 	defaultReading  claudeGuestSnapshot
 	defaultError    error
+	probeBudget     time.Duration // Set before use by slow guest fixtures. Zero uses the normal deadline.
 	probe           func(context.Context, string) (claudeGuestSnapshot, error)
 	rebindLogin     func(context.Context, string, string) (claudeGuestSnapshot, error)
 	recoverLogin    func(context.Context, string, string, string) (claudeGuestSnapshot, error)

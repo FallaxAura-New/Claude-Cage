@@ -43,6 +43,8 @@ export function archivedTargetsMatch(pending, sessions, pinnedOnly = false) {
   return pending.every(item => {
     const current = byID.get(item.id);
     return current && (!pinnedOnly || current.pinned) &&
+      current.generation === item.generation && current.revision === item.revision &&
+      current.archive_version === item.archive_version &&
       current.workspace === item.workspace && current.worktree === item.worktree &&
       current.title === item.title && Boolean(current.deleting) === Boolean(item.deleting);
   });

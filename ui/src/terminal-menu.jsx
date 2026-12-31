@@ -7,6 +7,7 @@ import { accountCaption } from "./account-privacy";
 import { InlineSelect } from "./inline-select";
 import { inSelectPopup } from "./select-popup";
 import { useTranslation } from "./interface-language.mjs";
+import { terminalLimitMessage } from "./backend-message.mjs";
 import { TERMINAL_LIMIT } from "./session-order.mjs";
 import {
   autoSelectionUnavailable,
@@ -33,13 +34,20 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
   useLayoutEffect(() => {
     const node = menu.current;
     const anchor = choice.anchor;
-    if (!anchor?.isConnected) {
+    if (!(anchor || choice.surface)?.isConnected) {
       close.current();
       return;
     }
-    anchor.setAttribute("aria-expanded", "true");
-    anchor.setAttribute("aria-controls", "terminal-create-menu");
-    const place = () => placeMenu(node, choice);
+    anchor?.setAttribute("aria-expanded", "true");
+    anchor?.setAttribute("aria-controls", "terminal-create-menu");
+    const place = () => {
+      if (anchor) return placeMenu(node, choice);
+      // Editors have no terminal button. Center the menu without covering the tab strip.
+      const { left, top, width, height } = choice.surface.getBoundingClientRect();
+      const x = left + (width - node.offsetWidth) / 2;
+      const y = top + Math.max(0, (height - node.scrollHeight) / 2);
+      placeMenu(node, { anchor: choice.surface, point: { x, y } });
+    };
     place();
     node.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
@@ -50,11 +58,11 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     window.addEventListener("resize", place);
     document.addEventListener("scroll", scroll, true);
     const dismiss = (restoreFocus = false) => {
-      if (restoreFocus) anchor.focus();
+      if (restoreFocus) (anchor || choice.returnFocus)?.focus();
       close.current();
     };
     const outside = (event) => {
-      if (node.contains(event.target) || anchor.contains(event.target)) return;
+      if (node.contains(event.target) || anchor?.contains(event.target)) return;
       if (inSelectPopup(node, event.target)) return;
       dismiss();
     };
@@ -81,8 +89,8 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
       observer.disconnect();
       window.removeEventListener("resize", place);
       document.removeEventListener("scroll", scroll, true);
-      anchor.setAttribute("aria-expanded", "false");
-      anchor.removeAttribute("aria-controls");
+      anchor?.setAttribute("aria-expanded", "false");
+      anchor?.removeAttribute("aria-controls");
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", keydown);
       document.removeEventListener("cage-close-modal", closeCommand);
@@ -164,7 +172,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, profiles, usesOffi
     <div ref={menu} id="terminal-create-menu" className="menu terminal-create-menu" role="menu" aria-label={choice.split?.side === "right" ? tr("向右拆分") : choice.split?.side === "bottom" ? tr("向下拆分") : tr("新建终端")}
       aria-describedby={atLimit ? "terminal-limit-note" : undefined}>
       {atLimit && <p id="terminal-limit-note" className="terminal-limit-note">
-        {tr("最多同时运行 {0} 个终端，请先关闭或归档不用的会话", TERMINAL_LIMIT)}
+        {tr(terminalLimitMessage, TERMINAL_LIMIT)}
       </p>}
       <button role="menuitem" disabled={busy || atLimit} onClick={() => onSelect("shell")}>
         <TerminalSquare size={16} />{tr("普通终端")}

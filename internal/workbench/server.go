@@ -27,6 +27,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/guestos"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostimage"
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/vmname"
 )
@@ -42,6 +43,7 @@ type Server struct {
 	desktopViews            displayViewDemand
 	desktopDisplayUpdate    func(bool) error
 	mobileDesktopGuestFiles func(context.Context, string, string, io.Reader, string) (map[string]any, error)
+	guestImageRun           func(context.Context, string, []byte) ([]byte, error)
 	browserViews            displayViewDemand
 	accountBrowserViews     sync.Map // desktop instance ID -> *accountBrowserView
 	accountBrowserUpdate    func(string, bool) error
@@ -191,6 +193,21 @@ func newPreferences() Preferences {
 	return Preferences{Keyboard: defaultKeyboard(), AutoTimezone: true, AutoLanguage: true, ProjectFileCache: true, HostPluginsOff: desktopclient.HostCommandsPlugin}
 }
 
+// A pending storage transaction still needs a local login and diagnostics.
+// Keep its write restrictions and journal until a manual retry can load the
+// repaired preferences. A settings error alone must not enable recovery.
+func (s *Server) prepareWorkbench() error {
+	if err := s.loadWorkbenchPreferences(); err != nil {
+		if required, _ := storagepath.NeedsRecovery(s.profile); !required {
+			return err
+		}
+		s.failStorageRecovery(err)
+	} else if err := cage.RecoverStorage(context.Background(), s.profile, nil); err != nil {
+		s.failStorageRecovery(err)
+	}
+	return nil
+}
+
 func serve(l *desktopclient.Listener, fullConfigPath string) (returned error) {
 	profile, configPath, exe := l.Profile, l.ConfigPath, l.Executable
 	if err := diagnostics.New(profile).ImportLegacy(profile); err != nil {
@@ -217,8 +234,8 @@ func serve(l *desktopclient.Listener, fullConfigPath string) (returned error) {
 	defer s.clientState.UIApprovals.Close()
 	defer s.remote.Close()
 	if workload {
-		if err = cage.RecoverStorage(context.Background(), profile, nil); err != nil {
-			s.failStorageRecovery(err)
+		if err = s.prepareWorkbench(); err != nil {
+			return err
 		}
 		s.instanceID, err = ensureRemoteInstance(profile)
 		if err != nil {
@@ -230,12 +247,6 @@ func serve(l *desktopclient.Listener, fullConfigPath string) (returned error) {
 		}
 		defer s.account.lock()
 		defer func() { returned = errors.Join(returned, s.closeService()) }()
-		if b, e := os.ReadFile(filepath.Join(profile, "workbench.json")); e == nil {
-			// Existing profiles without this field used manual language settings.
-			s.preferences.AutoLanguage = false
-			s.preferences.HostPluginsOff = ""
-			_ = json.Unmarshal(b, &s.preferences)
-		}
 		if !s.storageRecoveryStatus().Required {
 			if err = s.prepareEnvironment(); err != nil {
 				return err
@@ -245,9 +256,6 @@ func serve(l *desktopclient.Listener, fullConfigPath string) (returned error) {
 		}
 		// Invalid intent keeps the gate paused and its error visible in status.
 		s.restoreNetworkIntent()
-		if s.preferences.Keyboard == "" {
-			s.preferences.Keyboard = defaultKeyboard()
-		}
 		if _, e := os.Stat(configPath); os.IsNotExist(e) {
 			if err = writePrivate(configPath, defaultConfig()); err != nil {
 				return err
@@ -394,6 +402,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/proxy/delay", s.proxyDelay)
 	mux.HandleFunc("GET /api/proxy/connections", s.proxyConnections)
 	mux.HandleFunc("GET /api/proxy/logs", s.proxyLogs)
+	mux.HandleFunc("GET /api/network/dns-observations", s.dnsObservations)
 	mux.HandleFunc("POST /api/proxy/{action}", s.proxyMutation)
 	mux.HandleFunc("POST /api/settings", s.saveSettings)
 	mux.HandleFunc("POST /api/restore", s.restore)
@@ -670,6 +679,8 @@ func (s *Server) proposedWithOptions(w http.ResponseWriter, r *http.Request) (sa
 	input.BrowserHomeURL = browserHomeURL(s.preferences)
 	input.InstallTLS12Compat = s.preferences.InstallTLS12Compat
 	input.TLSClientHelloSplit = s.preferences.TLSClientHelloSplit
+	input.BlockThirdPartyTelemetry = s.preferences.BlockThirdPartyTelemetry
+	input.DisableCLITelemetry = s.preferences.DisableCLITelemetry
 	input.LocationIPInfoFallback = s.preferences.LocationIPInfoFallback
 	input.LocationIP2LocationFallback = s.preferences.LocationIP2LocationFallback
 	input.AutoDismissHostTerminals = s.preferences.AutoDismissHostTerminals
@@ -837,6 +848,8 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 	// saved with it do. Without it a restored switch is written back while
 	// the environment keeps running with the other setting.
 	v.Config.TLSClientHelloSplit = v.Preferences.TLSClientHelloSplit
+	v.Config.BlockThirdPartyTelemetry = v.Preferences.BlockThirdPartyTelemetry
+	v.Config.DisableCLITelemetry = v.Preferences.DisableCLITelemetry
 	s.launchRequest(w, r, "restore", func() error {
 		if err := s.apply(v, false); err != nil {
 			return err

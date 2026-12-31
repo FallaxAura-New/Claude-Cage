@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 // A select's list can be mounted on document.body, outside its parent menu.
 export function inSelectPopup(root, target) {
@@ -8,20 +8,49 @@ export function inSelectPopup(root, target) {
     .some(control => control.getAttribute("aria-controls") === list.id);
 }
 
-// Keep keyboard navigation inside the list. Scrolling the whole document
-// into view would also move the underlying settings panel.
+// Reveal the keyboard cursor without moving the page or the settings panel.
+// Desktop options are direct children of a positioned list. On phones the
+// options and the popover around them can each scroll independently.
+function revealOption(box, row) {
+  const offset = row.parentElement === box && row.offsetParent === box
+    ? row.offsetTop - box.scrollTop
+    : row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop;
+  const bottom = offset + row.offsetHeight;
+  if (offset < 0 || row.offsetHeight > box.clientHeight) box.scrollTop += offset;
+  else if (bottom > box.clientHeight) box.scrollTop += bottom - box.clientHeight;
+}
+
+function revealActiveOption(popup, row) {
+  const box = row.closest('[role="listbox"]');
+  revealOption(box, row);
+  if (box !== popup) revealOption(popup, row);
+}
+
 export function useSelectCursor(visible, list, items) {
-  const [cursor, setCursor] = useState(null);
+  const [cursor, setValue] = useState(null);
   const active = items.findIndex(item => item.value === cursor && !item.disabled);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible || active < 0) return;
-    const box = list.current;
-    const row = box.querySelector("[data-active]");
-    const bottom = row.offsetTop + row.offsetHeight;
-    if (row.offsetTop < box.scrollTop) box.scrollTop = row.offsetTop;
-    else if (bottom > box.scrollTop + box.clientHeight)
-      box.scrollTop = bottom - box.clientHeight;
-  }, [visible, active, list]);
+    const popup = list.current;
+    const row = popup.querySelector("[data-active]");
+    const reveal = () => revealActiveOption(popup, row);
+    reveal();
+    // Placement, text reflow and window resizing can all happen after opening.
+    // Ordinary wheel and touch scrolling must not reset the user's position.
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    observer.observe(row.closest('[role="listbox"]'));
+    observer.observe(popup);
+    return () => observer.disconnect();
+  }, [visible, active, list, cursor]);
+
+  const setCursor = value => {
+    // Home, End or an arrow at a boundary may repeat the current value
+    // after a manual scroll. There will be no state change to run the effect.
+    if (visible && active >= 0 && value === cursor)
+      revealActiveOption(list.current, list.current.querySelector("[data-active]"));
+    else setValue(value);
+  };
 
   const nextValue = (key, selected, choices = items) => {
     const enabled = choices.filter(item => !item.disabled);

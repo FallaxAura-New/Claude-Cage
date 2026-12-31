@@ -22,6 +22,16 @@ const LocationFile = "environment-storage.json"
 
 const PendingFile = "environment-storage-pending.json"
 
+// NeedsRecovery reports whether storage must remain gated. A failed lookup
+// still needs recovery. Only a confirmed missing journal clears the gate.
+func NeedsRecovery(profile string) (bool, error) {
+	_, err := os.Stat(filepath.Join(profile, PendingFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return true, err
+}
+
 type Move struct {
 	Next Record
 	// Previous anchor is retained when the old storage is a directory.
