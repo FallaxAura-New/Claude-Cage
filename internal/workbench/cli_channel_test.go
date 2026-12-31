@@ -4,6 +4,7 @@ package workbench
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,6 +189,63 @@ func TestSharedSendReceiptSurvivesReadFailure(t *testing.T) {
 	}
 	if len(view.Turns) != len(record.Turns)+1 || view.Turns[len(view.Turns)-1].Text != "" || view.Turns[len(view.Turns)-1].Status != "queued" {
 		t.Fatal("receipt did not preserve the accepted message without inventing a reply")
+	}
+}
+
+func TestSharedSendReceiptAfterClearDoesNotRequeue(t *testing.T) {
+	s, id, _ := metadataFixture(t)
+	home, _ := sharedGuest(t, s)
+	record, err := s.mobileCLI.record(s.profile, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Connection = uuid.NewString()
+	if err := writePrivate(mobileRecordPath(s.profile, id), record); err != nil {
+		t.Fatal(err)
+	}
+	// /clear kept the request digest but discarded the old session's sent list.
+	oldID := uuid.NewString()
+	state := map[string]any{"cli_id": record.CLIID, "pid": os.Getpid(),
+		"requests": map[string]string{oldID: fmt.Sprintf("%x", sha256.Sum256([]byte("old")))}}
+	if err := writePrivate(filepath.Join(home, ".local/share/workbench/cli-channels", record.Connection, "state.json"), state); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), accountEpochKey{}, s.account.epoch)
+	bridge := exec.CommandContext(ctx, "python3", "-I", "cli_channel.py", "serve", record.Connection)
+	bridge.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	input, err := bridge.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := bridge.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { input.Close(); bridge.Wait() }()
+	// A ping is answered only after the RPC socket has been bound.
+	fmt.Fprintln(input, `{"id":1,"method":"ping"}`)
+	if err := json.NewDecoder(output).Decode(new(json.RawMessage)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(requestID, text string) mobileSession {
+		t.Helper()
+		view, err := s.terminalConversationAction(ctx, id, map[string]any{"action": "send", "request_id": requestID, "text": text})
+		if err != nil || view.AcknowledgedRequestID != requestID {
+			t.Fatalf("send receipt: %+v %v", view, err)
+		}
+		return view
+	}
+	if view := send(oldID, "old"); len(view.Turns) != 0 {
+		t.Fatalf("old prompt returned after clear: %+v", view.Turns)
+	}
+	newID := uuid.NewString()
+	for range 2 { // First admission and a retry before the CLI writes its transcript.
+		if view := send(newID, "new"); len(view.Turns) != 1 || view.Turns[0].ID != newID || view.Turns[0].Status != "queued" {
+			t.Fatalf("missing pending message: %+v", view.Turns)
+		}
 	}
 }
 

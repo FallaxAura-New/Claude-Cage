@@ -66,6 +66,31 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual([(t['prompt'], t['text']) for t in result['turns']], [('first','reply one')])
         self.assertFalse(result['history_truncated'])
 
+        config = self.home / ".claude"
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(), busy=True,
+                         display={"text": "live"})
+        path.write_bytes(b"".join(lines[:4]))
+        first, = channel.view(config, self.session)["turns"]
+        self.assertEqual((first["text"], first["status"]), ("reply one", "completed"))
+        # A new prompt restores the target even though history is still shortened.
+        path.write_bytes(b"".join(lines).rstrip(b"\n"))
+        result = channel.view(config, self.session)
+        self.assertTrue(result["history_truncated"])
+        self.assertEqual(result["turns"][-1]["text"], "reply three\n\nlive")
+
+        # A broken first prompt in the target must not redirect live output
+        # to the frozen history while an account handoff is in progress.
+        frozen = self.root.parent / "cli-account-switches" / self.session / "history.jsonl"
+        frozen.parent.mkdir(parents=True)
+        frozen.write_bytes(b"".join(lines[:2]))
+        with channel.state_file(self.session) as state:
+            state["resume_transcript"] = str(frozen)
+        path.write_bytes(b"".join(lines[2:4]))
+        result = channel.view(config, self.session)
+        self.assertEqual(result["turns"], [first])
+        self.assertTrue(result["history_truncated"])
+
     def test_closed_terminal_interrupts_all_unreceived_messages(self):
         config = self.home / '.claude'
         connection = str(uuid.uuid4())
@@ -76,6 +101,12 @@ class ChannelTests(unittest.TestCase):
         with channel.state_file(connection) as state:
             state.update(closed=False,pid=os.getpid(),channel_pid=os.getpid())
         self.assertEqual([t['status'] for t in channel.view(config,self.session)['turns']], ['queued','queued'])
+        with channel.state_file(connection) as state:
+            for item in state["sent"]:
+                item["interrupted"] = True
+            state.update(busy=True, display={"text": "new session"})
+        self.assertEqual([(t["status"], t["text"]) for t in channel.view(config, self.session)["turns"]],
+                         [("interrupted", ""), ("interrupted", "")])
 
     def test_truncation_stays_set_across_later_reply_and_display_deltas(self):
         config = self.home / '.claude'
@@ -97,12 +128,12 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(display['text'],'A')
             self.assertTrue(display['truncated'])
             self.assertEqual(display['index'],1)
-        self.history(self.session,self.project,[{'type':'user','message':{'content':'ask'}},{'type':'assistant','message':{'content':'abcdefghij'}}])
+        self.history(self.session,self.project,[{'type':'user','message':{'content':'ask'}},{'type':'assistant','message':{'content':'  abcdefgh'}}])
         with channel.state_file(self.session) as state:
             state['display']={'id':'new','text':'Y'*100,'index':0}
         with patch.object(channel,'REPLY_LIMIT',20):
             turn=channel.view(config,self.session)['turns'][0]
-            self.assertEqual(len(turn['text'].encode()),20)
+            self.assertEqual(turn["text"], "  abcdefgh\n\n" + "Y" * 8)
             self.assertTrue(turn['truncated'])
 
     def test_watch_uses_completion_time_and_session_not_latest_activity(self):
@@ -858,7 +889,8 @@ class ChannelTests(unittest.TestCase):
         catalog = {"accounts": ["default"], "workspaces": [self.project]}
         with channel.state_file(connection) as state:
             state.update(cli_id=self.session, config=str(config), workspace=self.project, pid=child.pid,
-                         pid_birth=channel.process_birth(child.pid), busy=True, channel_pid=os.getpid())
+                         pid_birth=channel.process_birth(child.pid), busy=True, channel_pid=os.getpid(),
+                         sent=[{"id": str(uuid.uuid4()), "text": text} for text in ("one", "two")])
         running_token = channel.view_token(config, self.session)[0]
         os.kill(child.pid, channel.signal.SIGSTOP)
         self.assertTrue(os.WIFSTOPPED(os.waitpid(child.pid, os.WUNTRACED)[1]))
@@ -873,6 +905,7 @@ class ChannelTests(unittest.TestCase):
                 self.assertFalse(item["active"])
                 self.assertEqual(item["workspace"], self.project)
             self.assertEqual(paused_view["turns"][0]["prompt"], "retain history")
+            self.assertEqual([t["status"] for t in paused_view["turns"][1:]], ["queued", "queued"])
             self.assertFalse(paused_view["can_send"])
             self.assertFalse(paused_view["channel_ready"])
             for action in ("send", "approve", "stop", "resume"):
@@ -971,7 +1004,8 @@ class ChannelTests(unittest.TestCase):
         old = str(uuid.uuid4())
         channel.save(self.root / old / "state.json",
                      {"cli_id": self.session, "config": str(config), "workspace": self.project,
-                      "pid": os.getpid(), "closed": True, "busy": True, "channel_pid": os.getpid()})
+                      "pid": os.getpid(), "closed": True, "busy": True, "channel_pid": os.getpid(),
+                      "sent": [{"id": str(uuid.uuid4()), "text": text} for text in ("one", "two")]})
         req = {"cli_id": self.session, "config": str(config), "workspace": self.project,
                "connection": "", "switch_id": str(uuid.uuid4()), "target_cli_id": str(uuid.uuid4())}
         with patch.object(channel, "running_sessions", return_value=[row]), patch.object(channel, "terminate_cli") as terminate:
@@ -985,6 +1019,7 @@ class ChannelTests(unittest.TestCase):
                 self.assertFalse(item["active"])
                 self.assertEqual(item["connection"], "")
             self.assertFalse(detail["can_send"])
+            self.assertEqual([t["status"] for t in detail["turns"][1:]], ["interrupted", "interrupted"])
             token = channel.view_token(config, self.session)[0]
             self.assertTrue(channel.handoff_session(req)["paused"])
             with self.assertRaisesRegex(ValueError, "暂停"):
@@ -998,6 +1033,7 @@ class ChannelTests(unittest.TestCase):
             self.assertTrue(detail["external_running"])
             self.assertFalse(detail["paused"])
             self.assertFalse(detail["channel_ready"])
+            self.assertEqual([t["status"] for t in detail["turns"][1:]], ["interrupted", "interrupted"])
 
     def test_discovery_fresh_request_bypasses_guest_listing_cache(self):
         # A forced refresh from the workbench ("fresh") must rerun the process

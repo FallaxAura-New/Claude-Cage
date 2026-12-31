@@ -266,6 +266,16 @@ def clip_text(text, limit):
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
+def append_reply(reply, text, *, separator="\n\n"):
+    # A clipped UTF-8 character can leave bytes free. Later deltas must
+    # never fill that gap with text from beyond the retained prefix.
+    if not text or reply.get("truncated"):
+        return
+    value = reply["text"] + (separator if reply["text"] else "") + text
+    reply["text"] = clip_text(value, REPLY_LIMIT)
+    reply["truncated"] = len(reply["text"]) < len(value)
+
+
 def channel_message(text):
     # Read historical receipts without adding their old field to new messages.
     match = re.match(r'^<channel\s+[^>]*\b(?:request_id|cage_request)="([0-9a-f-]{36})"[^>]*>\n?', text)
@@ -509,7 +519,7 @@ def read_message_image(config, session_id, reference, offset, length):
 def transcript(path, *, origin="t"):
     turns, seen, workspace, custom_title, auto_title = [], set(), "", "", ""
     if not path or not path.is_file() or path.is_symlink():
-        return turns, workspace, "", seen, False
+        return turns, workspace, "", seen, False, None
     turn, shortened = None, False
     with path.open("rb") as stream:
         while (line := read_history_line(stream, display=True)) != "":
@@ -569,11 +579,9 @@ def transcript(path, *, origin="t"):
             elif row.get("type") == "assistant" and turn is not None:
                 if images:
                     turn.setdefault("images", []).extend(images)
-                if not text or turn.get("truncated"):
-                    continue
-                value = turn["text"] + ("\n\n" if turn["text"] else "") + text
-                turn["text"], turn["truncated"] = clip_text(value, REPLY_LIMIT), len(value.encode()) > REPLY_LIMIT
-    return turns, workspace, custom_title or auto_title, seen, shortened
+                append_reply(turn, text)
+    # A damaged tail can leave visible history but no target for live output.
+    return turns, workspace, custom_title or auto_title, seen, shortened, turn
 
 
 def connection_states():
@@ -611,13 +619,16 @@ def observed_status(config, session_id, status):
 def view(config, session_id, path=None):
     connection, state = connection_for(session_id, config)
     path = path or session_transcript(config, session_id)
-    turns, workspace, title, received, shortened = transcript(path)
+    turns, workspace, title, received, shortened, turn = transcript(path)
     native_history = bool(turns)
     # The target creates a JSONL header before writing the resumed history.
     # Keep showing the frozen source until that first target turn is readable.
     if not native_history and (frozen := frozen_transcript(state)):
         path = frozen
-        turns, workspace, title, received, shortened = transcript(path, origin="f")
+        turns, workspace, title, received, frozen_shortened, frozen_turn = transcript(path, origin="f")
+        # A lost boundary in the target also separates it from the source.
+        if not shortened:
+            shortened, turn = frozen_shortened, frozen_turn
     has_history = bool(turns)
     if connection and any(sent["id"] in received for sent in state.get("sent", [])):
         # The hook holding this lock may be stopped with the rest of the
@@ -638,33 +649,31 @@ def view(config, session_id, path=None):
     queued_title = ""
     for sent in state.get("sent", []):
         if sent["id"] not in known:
-            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "", "status": "interrupted" if sent.get("interrupted") or not running else "queued"})
+            # A manual /resume cannot receive messages from the old channel.
+            interrupted = sent.get("interrupted") or managed_status == "exited"
+            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "",
+                          "status": "interrupted" if interrupted else "queued"})
+            turn = None if interrupted else turns[-1]
             if not queued_title and isinstance(sent.get("text"), str) and sent["text"].strip():
                 queued_title = sent["text"][:40]
-    display = state.get("display")
-    if turns and display and state.get("busy") and display.get("text"):
-        text = display["text"]
-        turn = turns[-1]
-        if not turn.get("truncated") and not turn["text"].endswith(text):
-            value = (turn["text"] + "\n\n" + text).strip()
-            turn["text"] = clip_text(value, REPLY_LIMIT)
-            if len(value.encode()) > REPLY_LIMIT:
+    if turn is not None:
+        display = state.get("display")
+        if display and state.get("busy") and not external:
+            text = display.get("text", "")
+            if not turn["text"].endswith(text):
+                append_reply(turn, text)
+            if display.get("truncated"):
                 turn["truncated"] = True
-        if display.get("truncated"):
-            turn["truncated"] = True
-    if turns:
         if state.get("account_failure"):
-            turns[-1]["status"] = "failed"
+            turn["status"] = "failed"
         elif state.get("stopped"):
-            turns[-1]["status"] = "stopped"
+            turn["status"] = "stopped"
         elif managed and state.get("busy"):
-            turns[-1]["status"] = "running"
-        elif not running and turns[-1]["status"] == "queued":
-            turns[-1]["status"] = "interrupted"
+            turn["status"] = "running"
         approvals = state.get("approvals", [])
         if managed and approvals:
-            turns[-1]["status"] = "running"
-            turns[-1]["approval"] = {key: value for key, value in approvals[0].items() if key != "relay_id"}
+            turn["status"] = "running"
+            turn["approval"] = {key: value for key, value in approvals[0].items() if key != "relay_id"}
     shortened = shortened or any(turn.get("prompt_truncated") for turn in turns)
     if len(turns) > 1 and len(json.dumps(turns, ensure_ascii=False).encode()) > HISTORY_LIMIT:
         # Count the newest complete turns without repeatedly encoding the
@@ -937,11 +946,7 @@ def hook(connection):
             if current.get("id") != payload.get("message_id"):
                 current = {"id": payload.get("message_id"), "text": "", "index": -1}
             if payload.get("index", 0) > current["index"]:
-                if not current.get("truncated"):
-                    value = current["text"] + payload.get("delta", "")
-                    current["text"] = clip_text(value, REPLY_LIMIT)
-                    if len(value.encode()) > REPLY_LIMIT:
-                        current["truncated"] = True
+                append_reply(current, payload.get("delta", ""), separator="")
                 current["index"] = payload.get("index", 0)
             state["display"] = current
     return {}
@@ -1627,6 +1632,7 @@ def serve(connection):
             try:
                 request = json.loads(self.rfile.readline(72 << 10))
                 action = request["action"]
+                response = {"ok": True}
                 delegate = mailbox and action in ("codex-read", "codex-done")
                 with state_file(connection, readonly=delegate) as state:
                     if request["cli_id"] != state.get("cli_id") or state.get("closed"):
@@ -1649,6 +1655,9 @@ def serve(connection):
                         if previous is not None:
                             if previous != digest:
                                 raise ValueError("同一发送编号已用于另一条消息")
+                            # /clear and delivery retire the visible entry, not its receipt.
+                            if not any(item["id"] == request_id for item in state.get("sent", [])):
+                                response["receipt_only"] = True
                         else:
                             if state.get("busy") or state.get("pending_send"):
                                 raise ValueError("这段会话已有消息正在处理，请等待后重试")
@@ -1684,7 +1693,6 @@ def serve(connection):
                     else:
                         raise ValueError("unsupported operation")
                     state["updated_at"] = time.time()
-                response = {"ok": True}
             except (OSError, ValueError, KeyError, TypeError) as error:
                 response = {"error": str(error)}
             self.wfile.write(json.dumps(response).encode() + b"\n")
