@@ -343,3 +343,124 @@ func TestFailedHostModeEnableRestoresPreferencesAndGrant(t *testing.T) {
 		t.Fatal("a restart would restore the failed switch", err)
 	}
 }
+
+func TestExternalPluginAlwaysGrantAllowsLongArgumentsAndKeepsGuards(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host-grants.json")
+	var asked atomic.Int32
+	approvals := approvalsAnswering(desktop.Always, true, &asked, nil)
+	approvals.Grants = &desktopclient.HostGrants{Path: path}
+	approvals.Permissions = map[string][]string{"notes-cli": {"files"}}
+	approvals.NeverAlways = map[string]bool{"notes-cli/dangerous_op": true}
+
+	longPlainArgs := `{"body":"` + strings.Repeat("长文内容", 600) + `"}`
+	longArgs := `{"body":"` + strings.Repeat("长文内容", 600) + `👨‍👩‍👧‍👦"}`
+	if len(longPlainArgs) <= desktopclient.HostApprovalCommandMax {
+		t.Fatalf("test fixture too short: %d", len(longPlainArgs))
+	}
+
+	// 1. Before Always grant, oversized and invisible-character calls are rejected without prompting.
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: longPlainArgs,
+	}); err == nil {
+		t.Fatal("oversized external plugin request was approved before Always grant")
+	}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: "{\"a\":\"\u202e\"}",
+	}); err == nil {
+		t.Fatal("invisible-character external plugin request was approved before Always grant")
+	}
+	if asked.Load() != 0 {
+		t.Fatalf("dialog shown %d times for unshowable ungranted calls", asked.Load())
+	}
+
+	// 2. Grant Always via a normal short call.
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: `{"body":"hello"}`,
+	}); err != nil {
+		t.Fatalf("initial grant call failed: %v", err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("asked %d times, want 1", asked.Load())
+	}
+
+	// 3. After Always grant, >4000-byte arguments (plain or with ZWJ emoji) pass without prompting, while NUL bytes are still refused.
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: longPlainArgs,
+	}); err != nil {
+		t.Fatalf("long plain external plugin call after Always grant failed: %v", err)
+	}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: longArgs,
+	}); err != nil {
+		t.Fatalf("long external plugin call after Always grant failed: %v", err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("dialog shown again after Always grant: %d", asked.Load())
+	}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: "{\"body\":\"bad\x00byte\"}",
+	}); err == nil || !strings.Contains(err.Error(), "NUL") {
+		t.Fatalf("NUL byte call after Always grant = %v, want NUL refusal", err)
+	}
+
+	// 4. NeverAlways (forceAsk) tools stay guarded by the 4000-byte and control/invisible-char limits.
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "dangerous_op",
+		Arguments: longArgs,
+	}); err == nil {
+		t.Fatal("oversized forceAsk tool was approved despite NeverAlways")
+	}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "dangerous_op",
+		Arguments: "{\"a\":\"\u202e\"}",
+	}); err == nil {
+		t.Fatal("invisible-character forceAsk tool was approved despite NeverAlways")
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("dialog shown for unshowable forceAsk calls: %d", asked.Load())
+	}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "dangerous_op",
+		Arguments: `{"confirm":true}`,
+	}); err != nil || asked.Load() != 2 {
+		t.Fatalf("short forceAsk call: err=%v asked=%d, want nil and 2", err, asked.Load())
+	}
+
+	// 5. After permission expansion or grant revocation, oversized calls are rejected again.
+	restarted := approvalsAnswering(desktop.Deny, true, &asked, nil)
+	restarted.Grants = &desktopclient.HostGrants{Path: path}
+	restarted.Permissions = map[string][]string{"notes-cli": {"files", "network"}}
+	if err := restarted.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: longArgs,
+	}); err == nil {
+		t.Fatal("oversized call passed after plugin declared a new permission")
+	}
+	if err := (&desktopclient.HostGrants{Path: path}).Revoke(desktopclient.HostGrantPlugin + "notes-cli"); err != nil {
+		t.Fatal(err)
+	}
+	restarted.Permissions = map[string][]string{"notes-cli": {"files"}}
+	if err := restarted.ApproveTool(context.Background(), hostbridge.ToolRequest{
+		Plugin:    "notes-cli",
+		Tool:      "create_note",
+		Arguments: longArgs,
+	}); err == nil {
+		t.Fatal("oversized call passed after grant was revoked")
+	}
+}

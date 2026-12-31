@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,4 +76,56 @@ func TestClientRequiresWindowForEveryRemotePluginUse(t *testing.T) {
 	}
 	verify(desktop.Once)
 	verify(desktop.Deny)
+}
+
+func TestRemoteBridgedPluginAlwaysGrantAllowsLongArguments(t *testing.T) {
+	p := t.TempDir()
+	g := NewGateway(p)
+	defer g.Close()
+	var asked atomic.Int32
+	g.approvalAsk = func(context.Context, string, string) (desktop.Scope, bool) {
+		asked.Add(1)
+		return desktop.Always, true
+	}
+	m := hostbridge.Manifest{Name: "notes-cli", Permissions: []string{"files"}}
+	svc := g.ensureRemotePluginServices(&remotehost.Session{Context: t.Context()}, "remote", p)
+	ask := svc.bridge.localApprove(m)
+
+	longArgs := `{"body":"` + strings.Repeat("x", HostApprovalCommandMax+200) + `"}`
+	// Unapproved oversized call is refused without prompting.
+	if err := ask(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: longArgs}); err == nil {
+		t.Fatal("oversized remote-bridged plugin call passed before Always grant")
+	}
+	if asked.Load() != 0 {
+		t.Fatalf("asked %d times before grant, want 0", asked.Load())
+	}
+
+	// Grant Always with a normal call.
+	if err := ask(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: `{"body":"ok"}`}); err != nil {
+		t.Fatalf("initial remote-bridged call failed: %v", err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("asked %d times, want 1", asked.Load())
+	}
+
+	// Subsequent oversized call passes without re-prompting; NUL bytes stay refused.
+	if err := ask(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: longArgs}); err != nil {
+		t.Fatalf("long remote-bridged call after Always grant failed: %v", err)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("asked %d times after Always grant, want 1", asked.Load())
+	}
+	if err := ask(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: "{\"body\":\"a\x00b\"}"}); err == nil || !strings.Contains(err.Error(), "NUL") {
+		t.Fatalf("NUL byte remote-bridged call = %v, want NUL refusal", err)
+	}
+
+	// Revoking the grant restores the 4000-byte guard immediately.
+	if err := svc.bridge.grants.Revoke(hostGrantRemotePlugin + m.Name); err != nil {
+		t.Fatal(err)
+	}
+	svc2 := g.ensureRemotePluginServices(&remotehost.Session{Context: t.Context()}, "remote-2", p)
+	ask2 := svc2.bridge.localApprove(m)
+	if err := ask2(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: longArgs}); err == nil {
+		t.Fatal("oversized remote-bridged call passed after grant revocation")
+	}
 }

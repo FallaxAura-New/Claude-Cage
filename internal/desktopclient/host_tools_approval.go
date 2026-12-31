@@ -211,6 +211,16 @@ func (a *HostApprovals) decideWithOptions(ctx context.Context, key string, permi
 }
 
 func (a *HostApprovals) decideWithRequest(ctx context.Context, key string, permissions []string, shown string, length int, title, message string, prompt RemoteApprovalPrompt, uiReq UIApprovalRequest, forceAsk bool) error {
+	// If the caller already has a matching Always grant and this tool is not
+	// forced to ask per call, no approval dialog will be shown; skip the
+	// dialog-displayability checks (4000-byte and format-char limits) while
+	// still rejecting NUL bytes, matching Approve().
+	if !forceAsk && a.AlwaysAllowed(key, permissions) {
+		if strings.ContainsRune(shown, '\x00') {
+			return UnshowableRequest("the request contains NUL bytes and was not run")
+		}
+		return nil
+	}
 	// A request the dialog cannot show faithfully is one the user cannot
 	// judge: control and invisible format characters can hide part of it.
 	if strings.ContainsFunc(shown, func(r rune) bool {
@@ -220,9 +230,6 @@ func (a *HostApprovals) decideWithRequest(ctx context.Context, key string, permi
 	}
 	if length > HostApprovalCommandMax {
 		return UnshowableRequest("the request is too long to show for approval and was not run; put long content in a file")
-	}
-	if !forceAsk && a.AlwaysAllowed(key, permissions) {
-		return nil
 	}
 	a.dialog.Lock()
 	defer a.dialog.Unlock()
