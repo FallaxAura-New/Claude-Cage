@@ -33,6 +33,13 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 		},
 		httpsHosts: []string{"dl.google.com"},
 	},
+	"edge-app": {
+		appID: "edge",
+		digests: []string{
+			"fb4fc9b0a0a7f1e85d85a4ca90a6f21c47c4dafda3682166605246d83c8b9748", // 0.1.0 linux-x64
+		},
+		httpsHosts: []string{"packages.microsoft.com"},
+	},
 	"firefox-app": {
 		appID: "firefox",
 		digests: []string{

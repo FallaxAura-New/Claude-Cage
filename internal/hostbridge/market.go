@@ -37,8 +37,9 @@ type Market struct {
 	// counts. It is fetched independently of Fetch so slow or unavailable stats
 	// never delay the market list or plugin details.
 	StatsURL string
-	// IconPrefix is what a plugin's picture address must start with.
-	IconPrefix string
+	// Pictures live under <name>/ or, for target-specific builds, <target>/<name>/.
+	IconPrefix       string
+	TargetIconPrefix string
 }
 
 // How long the release mirror of an archive may take before the list's own
@@ -52,6 +53,7 @@ var CommunityMarket = Market{
 	ReleaseArchivePrefix: "https://github.com/Lee-xeo/cage-plugins/releases/download/packages/",
 	StatsURL:             "https://github.com/Lee-xeo/cage-plugins/releases/download/packages/stats.json",
 	IconPrefix:           "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/plugins/",
+	TargetIconPrefix:     "https://raw.githubusercontent.com/Lee-xeo/cage-plugins/main/targets/",
 }
 
 // MarketEntry is one plugin in the list.
@@ -348,7 +350,13 @@ func (m Market) shown(entry MarketEntry) MarketEntry {
 	}
 	entry.I18n = sanitizeI18n(entry.I18n)
 	// A picture from anywhere else is not shown; the plugin still is.
-	if rest := strings.TrimPrefix(entry.Icon, m.IconPrefix+entry.Name+"/"); m.IconPrefix == "" || rest == entry.Icon || !validIcon(rest) || strings.ContainsAny(rest, "?#%") {
+	validPicture := func(prefix string) bool {
+		rest, ok := strings.CutPrefix(entry.Icon, prefix+entry.Name+"/")
+		return ok && validIcon(rest) && !strings.ContainsAny(rest, "?#%")
+	}
+	shared := m.IconPrefix != "" && validPicture(m.IconPrefix)
+	targeted := m.TargetIconPrefix != "" && entry.Target != "" && validPicture(m.TargetIconPrefix+entry.Target+"/")
+	if !shared && !targeted {
 		entry.Icon = ""
 	}
 	return entry
