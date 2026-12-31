@@ -3,6 +3,7 @@ package desktopclient
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -134,5 +135,39 @@ func TestRemoteBridgedPluginAlwaysGrantAllowsLongArguments(t *testing.T) {
 	}
 	if err := ask(t.Context(), longCall); err != nil || asked.Load() != 2 {
 		t.Fatalf("oversized call after reapproval: err=%v asked=%d", err, asked.Load())
+	}
+}
+
+func TestRemotePluginGrantSaveFailureApprovesOnlyCurrentCall(t *testing.T) {
+	p := t.TempDir()
+	// A directory in place of the grants file makes the first save fail.
+	path := filepath.Join(p, "host-grants.json")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	bridge := NewClientPluginBridgeManager(&remotehost.Session{Context: t.Context()}, "remote", p, func(context.Context, string, string) (desktop.Scope, bool) {
+		asked++
+		if asked == 1 {
+			return desktop.Always, true
+		}
+		return desktop.Deny, true
+	})
+	defer bridge.Close()
+	ask := bridge.localApprove(hostbridge.Manifest{Name: "notes-cli", Permissions: []string{"files"}})
+	short := hostbridge.ToolRequest{Plugin: "notes-cli", Tool: "write", Arguments: "{}"}
+	if err := ask(t.Context(), short); err != nil {
+		t.Fatalf("confirmed call failed: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	long := short
+	long.Arguments = `{"body":"` + strings.Repeat("中", 1330) + `"}`
+	if err := ask(t.Context(), long); err == nil || !strings.Contains(err.Error(), "too long") || asked != 1 {
+		t.Fatalf("oversized call after failed save: err=%v asked=%d", err, asked)
+	}
+	if err := ask(t.Context(), short); err == nil || !strings.Contains(err.Error(), "did not approve") || asked != 2 {
+		t.Fatalf("short call should prompt again and honor denial: err=%v asked=%d", err, asked)
 	}
 }
