@@ -306,27 +306,41 @@ func (s *Store) appendEvents(events []Event) error {
 			return err
 		}
 		path := filepath.Join(s.dir, "events.jsonl")
-		var f *os.File
-		defer func() {
-			if f != nil {
-				_ = f.Close()
+		rotate := func() error {
+			// Consecutive rotations can share a wall-clock tick. Reserve an
+			// unused timestamp under the existing store lock so renaming never
+			// overwrites an earlier rotation (and retain the time-based name).
+			stamp := s.now().UnixNano()
+			var next string
+			for {
+				next = filepath.Join(s.dir, fmt.Sprintf("events-%d-%d.jsonl", stamp, os.Getpid()))
+				if _, err := os.Lstat(next); os.IsNotExist(err) {
+					break
+				} else if err != nil {
+					return err
+				}
+				stamp++
 			}
-		}()
+			return os.Rename(path, next)
+		}
 		var buffered []byte
 		flush := func() error {
 			if len(buffered) == 0 {
 				return nil
 			}
-			if f == nil {
-				var err error
-				f, err = privateFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
-				if err != nil {
-					return err
-				}
+			f, err := privateFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
+			if err != nil {
+				return err
 			}
-			_, err := f.Write(buffered)
+			n, err := f.Write(buffered)
+			closeErr := f.Close()
+			if err != nil && n > 0 && buffered[n-1] != '\n' {
+				// A partial JSON line would swallow the next append. Seal this
+				// file just like a full one, keeping all complete records.
+				return errors.Join(err, closeErr, rotate())
+			}
 			buffered = buffered[:0]
-			return err
+			return errors.Join(err, closeErr)
 		}
 		var activeSize int64
 		if st, err := os.Lstat(path); err == nil {
@@ -345,27 +359,7 @@ func (s *Store) appendEvents(events []Event) error {
 				if err := flush(); err != nil {
 					return err
 				}
-				if f != nil {
-					if err := f.Close(); err != nil {
-						return err
-					}
-					f = nil
-				}
-				// Consecutive rotations can share a wall-clock tick. Reserve an
-				// unused timestamp under the existing store lock so renaming never
-				// overwrites an earlier rotation (and retain the time-based name).
-				stamp := s.now().UnixNano()
-				var next string
-				for {
-					next = filepath.Join(s.dir, fmt.Sprintf("events-%d-%d.jsonl", stamp, os.Getpid()))
-					if _, err := os.Lstat(next); os.IsNotExist(err) {
-						break
-					} else if err != nil {
-						return err
-					}
-					stamp++
-				}
-				if err := os.Rename(path, next); err != nil {
+				if err := rotate(); err != nil {
 					return err
 				}
 				if err := s.cleanLocked(min(size, s.fileBytes, s.maxBytes)); err != nil {
@@ -377,12 +371,7 @@ func (s *Store) appendEvents(events []Event) error {
 			activeSize += int64(len(b))
 			size -= int64(len(b))
 		}
-		err := flush()
-		if f != nil {
-			err = errors.Join(err, f.Close())
-			f = nil
-		}
-		return err
+		return flush()
 	})
 }
 
