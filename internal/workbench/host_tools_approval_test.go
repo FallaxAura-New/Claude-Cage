@@ -227,6 +227,47 @@ func TestCommandsAreAllowedForAProjectOnThePluginPage(t *testing.T) {
 	}
 }
 
+func TestHostModeLegacyGrantChecksTheCallingProject(t *testing.T) {
+	s := testServer(t)
+	a, b := t.TempDir(), t.TempDir()
+	s.projectShares = map[string]*projectShare{a: {}, b: {}}
+	useA := &hostCLIUse{workspace: a, folders: []string{a}, scope: "caller-a"}
+	useB := &hostCLIUse{workspace: b, folders: []string{b}, scope: "caller-b"}
+	for _, use := range []*hostCLIUse{useA, useB} {
+		s.registerCLIUse(use)
+		defer s.releaseCLIProcess(use)
+	}
+	tools, approvals := s.loadHostPlugins(true, &hostTools{})
+	defer tools.cancel()
+	if err := approvals.Grants.Grant(desktopclient.HostGrantProject+b, []string{"commands"}); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	approvals.UIAsk = func(_ context.Context, req desktopclient.UIApprovalRequest) (desktop.Scope, bool) {
+		if req.Project != b || req.Dir != b {
+			t.Fatal("approval did not show the requested project")
+		}
+		asked++
+		return desktop.Once, true
+	}
+	request := hostbridge.CommandRequest{Command: "pwd", Project: b, Dir: b}
+	check := func(ctx context.Context, want int) {
+		t.Helper()
+		if err := approvals.Approve(ctx, request); err != nil || asked != want {
+			t.Fatalf("approval error=%v, prompts=%d, want %d", err, asked, want)
+		}
+	}
+	ctxA := hostbridge.WithClientScope(t.Context(), useA.scope)
+	check(hostbridge.WithClientScope(t.Context(), useB.scope), 0)
+	check(ctxA, 1)
+	check(ctxA, 2)        // Once does not extend B's saved grant to A.
+	check(t.Context(), 2) // The unscoped Desktop client keeps its previous behavior.
+	if err := approvals.Grants.Grant(desktopclient.HostGrantPlugin+desktopclient.HostCommandsPlugin, desktopclient.HostCommandsPermissions); err != nil {
+		t.Fatal(err)
+	}
+	check(ctxA, 2) // A computer-wide grant still covers both projects.
+}
+
 func TestHostModeAlwaysGrantCoversArbitraryDirsFilesAndLongCommands(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host-grants.json")
 	var asked atomic.Int32
