@@ -121,3 +121,119 @@ func TestLimaEditInterleaved(t *testing.T) {
 		t.Fatalf("final instance: %+v, %v", inst, err)
 	}
 }
+
+func configLockKey(t *testing.T, name string) string {
+	t.Helper()
+	dir, err := dirnames.InstanceDir(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(dir)
+	}
+	return dir
+}
+
+// An edit of one instance must proceed while another instance is locked.
+func TestLimaEditDifferentInstancesInParallel(t *testing.T) {
+	const first, second = "p-12345678", "p-87654321"
+	l := newTestLima(t)
+	none := []Mount{}
+	for _, name := range []string{first, second} {
+		if err := l.Create(t.Context(), name, "template:debian-13", Settings{Mounts: &none, CPUs: 2}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock, err := lockLimaConfig(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			unlock()
+		}
+	}
+	defer release()
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- l.Edit(t.Context(), first, Settings{CPUs: 4}) }()
+	// Wait until the first edit is queued behind the held lock.
+	key := configLockKey(t, first)
+	deadline := time.After(10 * time.Second)
+	for {
+		configLocks.Lock()
+		queued := configLocks.byDir[key] != nil && configLocks.byDir[key].users == 2
+		configLocks.Unlock()
+		if queued {
+			break
+		}
+		select {
+		case err := <-firstDone:
+			t.Fatalf("first edit returned before release: %v", err)
+		case <-deadline:
+			t.Fatal("first edit did not queue")
+		default:
+			runtime.Gosched()
+		}
+	}
+	secondDone := make(chan error, 1)
+	go func() { secondDone <- l.Edit(t.Context(), second, Settings{CPUs: 3}) }()
+	select {
+	case err := <-secondDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("second instance waited for the first instance's lock")
+	}
+	if inst, err := l.Get(t.Context(), second); err != nil || inst.CPUs != 3 {
+		t.Fatalf("second instance after parallel edit: %+v, %v", inst, err)
+	}
+	release()
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("first edit did not finish after release")
+	}
+	if inst, err := l.Get(t.Context(), first); err != nil || inst.CPUs != 4 {
+		t.Fatalf("first instance after edit: %+v, %v", inst, err)
+	}
+}
+
+// A failed first edit must release the lock so the next edit can proceed.
+func TestLimaEditFailureReleasesLock(t *testing.T) {
+	const name = "p-12345678"
+	l := newTestLima(t)
+	none := []Mount{}
+	if err := l.Create(t.Context(), name, "template:debian-13", Settings{Mounts: &none, CPUs: 2}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	badPort := 70000
+	if err := l.Edit(t.Context(), name, Settings{SSHLocalPort: &badPort}); err == nil {
+		t.Fatal("invalid SSH port was accepted")
+	}
+	key := configLockKey(t, name)
+	configLocks.Lock()
+	retained := configLocks.byDir[key] != nil
+	configLocks.Unlock()
+	if retained {
+		t.Fatal("failed edit retained the instance lock")
+	}
+	done := make(chan error, 1)
+	go func() { done <- l.Edit(t.Context(), name, Settings{CPUs: 3}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("next edit blocked after the first edit failed")
+	}
+	if inst, err := l.Get(t.Context(), name); err != nil || inst.CPUs != 3 {
+		t.Fatalf("instance after failed edit: %+v, %v", inst, err)
+	}
+}
