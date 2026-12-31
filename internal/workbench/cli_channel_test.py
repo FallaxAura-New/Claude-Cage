@@ -108,6 +108,30 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual([(t["status"], t["text"]) for t in channel.view(config, self.session)["turns"]],
                          [("interrupted", ""), ("interrupted", "")])
 
+    def test_resumed_turn_stays_after_interrupted_send_when_delivered(self):
+        config = self.home / ".claude"
+        old, current = sorted((str(uuid.uuid4()), str(uuid.uuid4())), reverse=True)
+        history = [{"type": "user", "message": {"content": "first"}}]
+        self.history(self.session, self.project, history)
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(),
+                         requests={old: "a", current: "b"},
+                         sent=[{"id": old, "text": "A", "interrupted": True}, {"id": current, "text": "B"}])
+        turns = channel.view(config, self.session)["turns"]
+        self.assertEqual([(t["prompt"], t["status"]) for t in turns],
+                         [("first", "completed"), ("A", "interrupted"), ("B", "queued")])
+        history.append({"type": "user", "isMeta": True,
+                        "message": {"content": f'<channel request_id="{current}">\nB\n</channel>'}})
+        self.history(self.session, self.project, history)
+        with channel.state_file(self.session) as state:
+            state.update(busy=True, display={"text": "live"}, approvals=[{"id": "approval"}])
+        # Reading retires B from sent. Later polls must keep the same target.
+        for _ in range(2):
+            turns = channel.view(config, self.session)["turns"]
+            self.assertEqual([(t["prompt"], t["status"], t["text"]) for t in turns],
+                             [("first", "completed", ""), ("A", "interrupted", ""), ("B", "running", "live")])
+            self.assertEqual(turns[-1]["approval"]["id"], "approval")
+
     def test_truncation_stays_set_across_later_reply_and_display_deltas(self):
         config = self.home / '.claude'
         self.history(self.session,self.project,[

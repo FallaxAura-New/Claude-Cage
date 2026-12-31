@@ -647,13 +647,24 @@ def view(config, session_id, path=None):
     channel = managed and live(state.get("channel_pid")) and not state.get("blocked") and not state.get("policy_unavailable") and not state.get("native_ccs_unverified")
     known = {turn["id"] for turn in turns}
     queued_title = ""
+    order = None
     for sent in state.get("sent", []):
         if sent["id"] not in known:
             # A manual /resume cannot receive messages from the old channel.
             interrupted = sent.get("interrupted") or managed_status == "exited"
-            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "",
-                          "status": "interrupted" if interrupted else "queued"})
-            turn = None if interrupted else turns[-1]
+            entry = {"id": sent["id"], "prompt": sent["text"], "text": "",
+                     "status": "interrupted" if interrupted else "queued"}
+            # Receipts retain send order after delivery removes a newer request
+            # from sent. Insert before that request without changing the live turn.
+            position = len(turns)
+            if interrupted and turns and sent["id"] in state.get("requests", {}):
+                if order is None:
+                    order = {key: i for i, key in enumerate(state["requests"])}
+                position = next((i for i, item in enumerate(turns)
+                                 if order.get(item["id"], -1) > order[sent["id"]]), position)
+            if position == len(turns):
+                turn = None if interrupted else entry
+            turns.insert(position, entry)
             if not queued_title and isinstance(sent.get("text"), str) and sent["text"].strip():
                 queued_title = sent["text"][:40]
     if turn is not None:
