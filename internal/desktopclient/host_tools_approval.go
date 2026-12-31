@@ -258,13 +258,14 @@ func (a *HostApprovals) decideWithRequest(ctx context.Context, key string, permi
 		return errors.New("no approval dialog could be shown on the user's computer, so nothing was run")
 	case scope == desktop.Always:
 		if !forceAsk {
-			// Kept for this start even if it cannot be written down.
+			// A running bridge must see revocations by the workbench.
+			// Fall back to memory only if the grant cannot be saved.
+			if a.Grants != nil && a.Grants.Grant(key, permissions) == nil {
+				return nil
+			}
 			a.mu.Lock()
 			a.allowed[key] = true
 			a.mu.Unlock()
-			if a.Grants != nil {
-				_ = a.Grants.Grant(key, permissions)
-			}
 		}
 	case scope != desktop.Once:
 		return errors.New("the user did not approve this request, so nothing was run")

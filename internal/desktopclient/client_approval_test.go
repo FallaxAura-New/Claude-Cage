@@ -119,13 +119,20 @@ func TestRemoteBridgedPluginAlwaysGrantAllowsLongArguments(t *testing.T) {
 		t.Fatalf("NUL byte remote-bridged call = %v, want NUL refusal", err)
 	}
 
-	// Revoking the grant restores the 4000-byte guard immediately.
-	if err := svc.bridge.grants.Revoke(hostGrantRemotePlugin + m.Name); err != nil {
+	// The workbench can revoke both grants while the client is still sharing
+	// this plugin. Keep using the same bridge and approval callback.
+	workbench := &HostGrants{Path: filepath.Join(p, "host-grants.json")}
+	if err := workbench.RevokePlugin(m.Name); err != nil {
 		t.Fatal(err)
 	}
-	svc2 := g.ensureRemotePluginServices(&remotehost.Session{Context: t.Context()}, "remote-2", p)
-	ask2 := svc2.bridge.localApprove(m)
-	if err := ask2(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: longArgs}); err == nil {
-		t.Fatal("oversized remote-bridged call passed after grant revocation")
+	longCall := hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: longArgs}
+	if err := ask(t.Context(), longCall); err == nil || !strings.Contains(err.Error(), "too long") || asked.Load() != 1 {
+		t.Fatalf("oversized call after revocation: err=%v asked=%d", err, asked.Load())
+	}
+	if err := ask(t.Context(), hostbridge.ToolRequest{Plugin: m.Name, Tool: "write", Arguments: "{}"}); err != nil || asked.Load() != 2 {
+		t.Fatalf("short call should prompt again: err=%v asked=%d", err, asked.Load())
+	}
+	if err := ask(t.Context(), longCall); err != nil || asked.Load() != 2 {
+		t.Fatalf("oversized call after reapproval: err=%v asked=%d", err, asked.Load())
 	}
 }
