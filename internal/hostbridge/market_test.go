@@ -182,17 +182,21 @@ func TestPluginIcons(t *testing.T) {
 		t.Fatalf("icon %q %q: %v", data, kind, err)
 	}
 
-	market := Market{IndexURL: "https://example.test/index.json", ArchivePrefix: "https://example.test/dist/", IconPrefix: "https://example.test/plugins/"}
+	market := Market{IndexURL: "https://example.test/index.json", ArchivePrefix: "https://example.test/dist/", IconPrefix: "https://example.test/plugins/", TargetIconPrefix: "https://example.test/targets/"}
 	icons := map[string]string{
-		"https://example.test/plugins/notes/icon.png":      "https://example.test/plugins/notes/icon.png",
-		"https://example.test/plugins/other/icon.png":      "",
-		"https://elsewhere.test/plugins/notes/icon.png":    "",
-		"https://example.test/plugins/notes/../x/icon.png": "",
-		"https://example.test/plugins/notes/icon.png?x=1":  "",
-		"https://example.test/plugins/notes/page.html":     "",
+		"https://example.test/targets/linux-x64/notes/icon.png":          "https://example.test/targets/linux-x64/notes/icon.png",
+		"https://example.test/targets/linux-arm64/notes/icon.png":        "",
+		"https://example.test/targets/linux-x64/other/icon.png":          "",
+		"https://example.test/targets/linux-x64/notes/../other/icon.png": "",
+		"https://example.test/plugins/notes/icon.png":                    "https://example.test/plugins/notes/icon.png",
+		"https://example.test/plugins/other/icon.png":                    "",
+		"https://elsewhere.test/plugins/notes/icon.png":                  "",
+		"https://example.test/plugins/notes/../x/icon.png":               "",
+		"https://example.test/plugins/notes/icon.png?x=1":                "",
+		"https://example.test/plugins/notes/page.html":                   "",
 	}
 	for icon, want := range icons {
-		entry := MarketEntry{Name: "notes", Version: "1", Archive: market.ArchivePrefix + "notes-1.tar.gz", SHA256: strings.Repeat("a", 64), Bytes: 10, Icon: icon}
+		entry := MarketEntry{Name: "notes", Version: "1", Archive: market.ArchivePrefix + "notes-1.tar.gz", SHA256: strings.Repeat("a", 64), Bytes: 10, Icon: icon, Target: "linux-x64"}
 		body, _ := json.Marshal(map[string]any{"version": 1, "plugins": []MarketEntry{entry}})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
 		served := market

@@ -220,6 +220,10 @@ func TestDesktopMaintenanceProxyChecksOriginPerRequest(t *testing.T) {
 		plugin, method, address string
 		allow                   bool
 	}{
+		{"edge-app", "CONNECT", "packages.microsoft.com:443", true},
+		{"edge-app", "CONNECT", "packages.microsoft.com:80", false},
+		{"edge-app", "CONNECT", "www.microsoft.com:443", false},
+		{"", "CONNECT", "packages.microsoft.com:443", false},
 		{"codex-app", "CONNECT", codex + ":443", true},
 		{"antigravity-app", "CONNECT", metadata + ":443", true},
 		{"antigravity-app", "CONNECT", archive + ":443", true},
