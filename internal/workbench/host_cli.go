@@ -22,6 +22,12 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
+const ThirdPartyAction = "third-party"
+
+func isCLIRun(action string) bool {
+	return action == "run" || action == "run-by-name" || action == ThirdPartyAction
+}
+
 const hostCLIHeader = "X-Cage-Local-CLI"
 
 func hostCLIProof(token string) string {
@@ -153,7 +159,7 @@ func (s *Server) hostCLI(w http.ResponseWriter, r *http.Request) {
 	_ = ws.SetReadDeadline(time.Time{})
 	c := &hostCLIConn{Conn: ws}
 	switch input.Action {
-	case "run", "run-by-name":
+	case "run", "run-by-name", ThirdPartyAction:
 		err = s.hostCLIRun(r.Context(), c, input)
 	case "login":
 		err = s.hostCLILogin(r.Context(), c)
@@ -313,7 +319,25 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 	var account claudeSelection
 	var err error
 	explicit := in.Action == "run-by-name" || in.Account != ""
-	if explicit {
+	if in.Action == ThirdPartyAction {
+		// Recheck at launch: the user can disable access while
+		// the environment boots. Never trust an account from the caller.
+		settings, err := enabledThirdParty(s.profile)
+		if err != nil {
+			return nil, err
+		}
+		if command, verb := cliWords(in.Args); command == "auth" && verb != "status" || command == "setup-token" {
+			return nil, errors.New("请在 Cage 中管理 Claude 登录")
+		}
+		_, resume := cliOption(in.Args, "--resume", "-r", "--continue", "-c")
+		explicit = settings.Account != "" && !resume && !cliInfo(in.Args)
+		if explicit {
+			account, err = s.thirdPartyAccount(settings.Account)
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else if explicit {
 		account, err = s.explicitCLIAccount(in)
 		if err != nil {
 			return nil, err
@@ -324,7 +348,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 			return nil, err
 		}
 	}
-	global := cliGlobal(in.Args)
+	global := cliOutsideProject(in.Action, in.Args)
 	project, cwd, dir := "", "", ""
 	if !global {
 		if !filepath.IsAbs(in.Directory) {
@@ -358,6 +382,7 @@ func (s *Server) hostCLIStart(ctx context.Context, c *hostCLIConn, in hostCLIReq
 	if err != nil {
 		return nil, err
 	}
+	use.projectOnly = in.Action == ThirdPartyAction
 	if account.ID != "" && update {
 		return nil, errGuestUpdateRequired
 	}

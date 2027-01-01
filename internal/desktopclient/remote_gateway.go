@@ -312,6 +312,10 @@ func (s *Endpoint) RouteRemote(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "请在本机 Cage 窗口管理应用分身", http.StatusForbidden)
 		return true
 	}
+	if r.URL.Path == "/api/third-party" && (remote || !s.approvalFromWindow(r)) {
+		http.Error(w, "请在本机 Cage 窗口中管理第三方接入", http.StatusForbidden)
+		return true
+	}
 	if r.URL.Path == "/api/agent-awake" && (remote || r.Method == http.MethodPost && !s.HasTrustedView(r)) {
 		http.Error(w, "请切换到本机 Mac 环境管理 Agent 防休眠", http.StatusForbidden)
 		return true

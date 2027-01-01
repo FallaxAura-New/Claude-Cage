@@ -148,9 +148,9 @@ func TestLocalGatewayChecksTrustedWindowBeforeForwarding(t *testing.T) {
 	browser := launchWindowSession(t, s, `{"token":"`+s.token+`"}`)
 	window := launchWindowSession(t, s, `{"token":"`+s.token+`","trusted_view":true}`)
 
-	for _, path := range []string{"/api/host-tools/approvals/events", "/api/host-tools/approvals/example", desktopclient.HostBrowserPath} {
+	for _, path := range []string{"/api/host-tools/approvals/events", "/api/host-tools/approvals/example", "/api/third-party", desktopclient.HostBrowserPath} {
 		method := http.MethodGet
-		if strings.HasSuffix(path, "/example") {
+		if strings.HasSuffix(path, "/example") || path == "/api/third-party" {
 			method = http.MethodPost
 		}
 		for _, tc := range []struct {
@@ -179,7 +179,7 @@ func TestLocalGatewayChecksTrustedWindowBeforeForwarding(t *testing.T) {
 			})
 		}
 	}
-	if got := forwarded.Load(); got != 3 {
-		t.Fatalf("forwarded %d requests, want only the three window requests", got)
+	if got := forwarded.Load(); got != 4 {
+		t.Fatalf("forwarded %d requests, want only the four window requests", got)
 	}
 }

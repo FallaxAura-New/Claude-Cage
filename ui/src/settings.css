@@ -1281,3 +1281,10 @@
     gap: 4px;
   }
 }
+
+.settings-page .third-party-settings code {
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: var(--s-xs);
+  color: var(--muted);
+}

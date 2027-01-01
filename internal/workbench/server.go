@@ -344,6 +344,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/vault/browser", s.vaultBrowser)
 	mux.HandleFunc("GET /api/account", s.accountStatus)
 	mux.HandleFunc("POST /api/account/{action}", s.accountAction)
+	mux.HandleFunc("GET /api/third-party", s.thirdParty)
+	mux.HandleFunc("POST /api/third-party", s.thirdParty)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("GET /api/host/interfaces", s.hostInterfaces)
 	mux.HandleFunc("GET "+controlapi.SSHImportPath, s.receiveSSHMigration)
