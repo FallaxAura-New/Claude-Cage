@@ -37,12 +37,17 @@ export function isAttachError(message, retry) {
     (message.endsWith(code) || Boolean(retry && message.endsWith(code + "；" + retry)));
 }
 
-// A monitor tick can restore the connection without replacing the last
-// check or reopening the gate. Leave failures of other operations visible.
-export function recoveredAttachJob(status) {
+// A newer read can supersede a job before the browser is healthy. Older
+// servers provide no such evidence until the environment is ready.
+export function historicalAttachError(status, message, retry) {
+  return Boolean(status?.vm_running && (status.ready || status.environment_control_rechecked) &&
+    isAttachError(message, retry));
+}
+
+export function historicalAttachJob(status) {
   const job = status?.job;
-  return Boolean(status?.ready && status.vm_running && job && !job.running && !job.canceled &&
-    ["start", "safety", "network-recovery"].includes(job.kind) && isAttachError(job.error));
+  return Boolean(job && !job.running && !job.canceled &&
+    ["start", "safety", "network-recovery"].includes(job.kind) && historicalAttachError(status, job.error));
 }
 
 export function networkPauseNote(status, label, tr) {

@@ -66,6 +66,7 @@ type Server struct {
 	guestUpdateRequired     bool
 	guestUpdateError        string
 	guestControlFailure     string // Last failed connection snapshot, protected by mu.
+	recheckedControlJob     string // Completed job followed by a newer connection read, protected by mu.
 	storageRecoveryError    string
 	missingStorageDirectory string
 	closing                 bool
@@ -598,6 +599,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if m := s.clientMounts[s.clientWorkspace]; s.clientWorkspace != "" && (m == nil || !m.live()) {
 		projectError = "当前本机项目已断开，请重新共享或选择其他项目。"
 	}
+	job := s.jobs.snapshot()
 	view := map[string]any{
 		"account_desktops_supported": s.accountDesktopsSupported(),
 		"portable_browser_state":     1,
@@ -610,13 +612,18 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"local_vm_storage":               localStorage, "project_error": projectError, "project_errors": slices.Clone(s.projectErrors),
 		"storage_recovery": s.storageRecoveryStatusLocked(),
 		"storage_missing":  s.missingStorageDirectory != "",
-		"keyboard":         s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": s.jobs.snapshot(),
+		"keyboard":         s.preferences.Keyboard, "auto_timezone": s.preferences.AutoTimezone, "job": job,
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
 	}
-	if localStorage && running && !s.ready && s.guestControlFailure != "" {
-		view["environment_control_failure"] = s.guestControlFailure
+	if localStorage && running && !s.ready {
+		if s.guestControlFailure != "" {
+			view["environment_control_failure"] = s.guestControlFailure
+		}
+		if job.ID != "" && job.ID == s.recheckedControlJob {
+			view["environment_control_rechecked"] = true
+		}
 	}
 	// environment_directory is the transfer folder used by existing layouts.
 	// The unlocked local agent needs the previous storage path for storage.set.

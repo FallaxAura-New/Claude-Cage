@@ -236,4 +236,33 @@ console.log(environmentControlLabel(JSON.parse(readFileSync(0, "utf8")), key => 
 			}
 		})
 	}
+
+	// The same failed manual check survives a successful SSH read while
+	// the browser remains unhealthy. A new check must report its own error.
+	failCheck := func() {
+		attempts.Store(0)
+		if w := request(s, "POST", "/api/safety/check", s.origin, "{}", true); w.Code != http.StatusOK {
+			t.Fatal(w.Code)
+		}
+		s.jobs.workers.Wait()
+	}
+	checkStatus := func(rechecked bool) {
+		t.Helper()
+		w := request(s, "GET", "/api/status", s.origin, "", true)
+		var status struct {
+			Ready     bool `json:"ready"`
+			Rechecked bool `json:"environment_control_rechecked"`
+			Job       Job  `json:"job"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &status) != nil || status.Ready || status.Rechecked != rechecked ||
+			!strings.Contains(status.Job.Error, "environment.control.attach") {
+			t.Fatalf("rechecked=%t ready=%t error=%q", status.Rechecked, status.Ready, status.Job.Error)
+		}
+	}
+	failCheck()
+	checkStatus(false)
+	s.runEnvironmentMonitorTick(&skipped, &failures)
+	checkStatus(true)
+	failCheck()
+	checkStatus(false)
 }

@@ -75,6 +75,14 @@ try {
   await page.getByRole("button", { name: "查看操作详情", exact: true }).click();
   await page.getByRole("dialog", { name: "上次连接失败，现已恢复" }).filter({ hasText: error }).waitFor();
   await page.keyboard.press("Escape");
+  // A later browser outage must not revive the old attach alert.
+  Object.assign(state.status, { ready: false, environment_control_rechecked: true });
+  await home.getByRole("button", { name: "恢复浏览器", exact: true }).waitFor();
+  assert.equal(await home.locator(".start-error").count(), 0);
+  await home.getByRole("button", { name: "查看操作详情", exact: true }).click();
+  await page.getByRole("dialog", { name: "操作详情", exact: true }).filter({ hasText: error }).waitFor();
+  await page.keyboard.press("Escape");
+  delete state.status.environment_control_rechecked;
   // Automatic rechecks also store the error in the network monitor. A
   // successful attach does not clear the incident or grant network access.
   const retry = "自动重检将在 30 秒后尝试";

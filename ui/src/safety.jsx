@@ -14,7 +14,7 @@ import {
 import { api, writeClipboard } from "./api";
 import { Modal } from "./views";
 import { DeviceChecks } from "./device-checks";
-import { canRepairShare, isAttachError, networkLabel, networkPauseNote, networkState, reportForSharing } from "./safety-state.mjs";
+import { canRepairShare, historicalAttachError, networkLabel, networkPauseNote, networkState, reportForSharing } from "./safety-state.mjs";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
@@ -50,8 +50,8 @@ export function interruptionReason(interruption, tr) {
 
 function CheckMessage({ message, status, tr }) {
   const text = <p>{localizeBackendMessage(message, tr)}</p>;
-  return status.ready && isAttachError(message)
-    ? <details><summary>{tr("上次连接失败，现已恢复")}</summary>{text}</details>
+  return historicalAttachError(status, message, status.network_interruption?.recovery_status)
+    ? <details><summary>{status.ready ? tr("上次连接失败，现已恢复") : tr("操作详情")}</summary>{text}</details>
     : text;
 }
 

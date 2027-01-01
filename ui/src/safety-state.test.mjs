@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   canRepairShare,
   environmentControlLabel,
-  recoveredAttachJob,
+  historicalAttachJob,
   networkState,
   networkLabel,
   exitStatusLabel,
@@ -78,16 +78,22 @@ test("only a failed snapshot labels an unready environment as disconnected", () 
   ]) assert.equal(label(override), "");
 });
 
-test("only a finished attach failure becomes history after the VM reconnects", () => {
+test("a finished attach failure becomes history only after a newer read or a ready VM", () => {
   const error = "连接环境控制通道失败：请重新连接。（代码 environment.control.attach）";
-  const recovered = (job, status) => recoveredAttachJob({
+  const recovered = (job, status) => historicalAttachJob({
     vm_running: true, ready: true, job: { kind: "start", error, ...job }, ...status,
   });
   for (const kind of ["start", "safety", "network-recovery"]) assert.ok(recovered({ kind }));
   for (const job of [
     { running: true }, { canceled: true }, { kind: "settings" }, { error: error + "；另一处错误" },
   ]) assert.equal(recovered(job), false);
+  // No marker on an older server is not evidence of recovery.
   assert.equal(recovered({}, { ready: false }), false);
+  const newerRead = { ready: false, environment_control_rechecked: true };
+  assert.ok(recovered({}, newerRead));
+  assert.ok(recovered({}, { ...newerRead, environment_control_failure: "timeout" }));
+  assert.equal(recovered({ error: "代理节点检查失败" }, newerRead), false);
+  assert.equal(recovered({ canceled: true }, newerRead), false);
   assert.equal(recovered({}, { vm_running: false }), false);
 });
 

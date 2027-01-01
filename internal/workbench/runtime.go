@@ -172,7 +172,7 @@ func (s *Server) attach() error {
 	}
 	credentials, manifest, err := parseGuestConnection(b)
 	s.mu.Lock()
-	s.guestControlFailure = "" // SSH answered, even if the manifest or browser is unhealthy.
+	s.recordControlReadLocked("") // SSH answered, even if the manifest or browser is unhealthy.
 	s.guestManifest = manifest
 	message := ""
 	if err != nil {
@@ -218,6 +218,15 @@ func (s *Server) attach() error {
 	return nil
 }
 
+// A newer read supersedes the completed job's diagnosis even if the browser
+// never becomes ready. Keep the job itself available for inspection.
+func (s *Server) recordControlReadLocked(failure string) {
+	s.guestControlFailure = failure
+	if job := s.jobs.snapshot(); !job.Running && job.Error != "" {
+		s.recheckedControlJob = job.ID
+	}
+}
+
 // recordAttachFailure only receives the final snapshot error after any SSH retry.
 func (s *Server) recordAttachFailure(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
@@ -246,7 +255,7 @@ func (s *Server) recordAttachFailure(ctx context.Context, err error) error {
 	if s.closing || canceled != nil {
 		failure = ""
 	}
-	s.guestControlFailure = failure
+	s.recordControlReadLocked(failure)
 	s.mu.Unlock()
 	_ = diagnostics.New(s.profile).Record("warn", "environment-control", fmt.Sprintf("stage=attach failure=%s exit=%d", probe.kind, probe.exit))
 	if canceled != nil {

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { environmentCheck } from "./safety";
-import { recoveredAttachJob } from "./safety-state.mjs";
+import { historicalAttachJob } from "./safety-state.mjs";
 import { ProxySettings } from "./proxy-settings";
 import { useTranslation } from "./interface-language.mjs";
 
@@ -43,7 +43,7 @@ export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
   );
   const ready = applied && status?.ready && status.vm_running && !status.network_paused && setup.networkOpen;
   const check = environmentCheck(status, tr, onConfirm);
-  const checkError = applied && !recoveredAttachJob(status) && localizeBackendMessage(status?.job?.error, tr);
+  const checkError = applied && !historicalAttachJob(status) && localizeBackendMessage(status?.job?.error, tr);
   const checkNetwork = async () => {
     setChecking(true);
     setError("");

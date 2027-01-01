@@ -114,7 +114,7 @@ import {
 } from "./workspace-state.mjs";
 import { SafetyPanel, interruptionReason } from "./safety";
 import { SafetyChecklistContext, SafetyMessage } from "./safety-message";
-import { environmentControlLabel, isAttachError, networkLabel, networkPauseNote, networkState, exitStatusLabel, recoveredAttachJob } from "./safety-state.mjs";
+import { environmentControlLabel, isAttachError, networkLabel, networkPauseNote, networkState, exitStatusLabel, historicalAttachJob } from "./safety-state.mjs";
 import { needsProxySetup } from "./onboarding-state.mjs";
 import { NetworkLatency } from "./network-latency";
 import { NetworkSpeed } from "./network-speed";
@@ -319,7 +319,8 @@ function App() {
   const projectDialogOpen = () => Boolean(projectDialog || projectAppearanceOpen());
   const hasModal = () => Boolean(settingsOpen || managementPage || transfer || details ||
     safetyOpen || projectDialogOpen() || terminalChoice || rename);
-  const setupProgress = status?.job?.setup_progress && (busy || status.job.error);
+  const pastAttach = historicalAttachJob(status);
+  const setupProgress = status?.job?.setup_progress && !pastAttach && (busy || status.job.error);
   const cliSessions = useCLISessions(Boolean(status && !busy && !storageRecovery), windowVisible);
   useEffect(() => {
     if (storageRecovery) {
@@ -1329,7 +1330,7 @@ function App() {
         ) {
           lastJob.current = next.job.id;
           await refreshSettings();
-          if (next.job.error) notify(next.job.error);
+          if (next.job.error && !historicalAttachJob(next)) notify(next.job.error);
         }
         if (next.ready) {
           const receivedScope = terminalLayoutScope(next, clientStorageKey("cage-terminal-splits"));
@@ -1752,11 +1753,8 @@ function App() {
   useEffect(() => {
     if (current && !current.incognito) rememberActive(active);
   }, [current?.id, current?.url, current?.title, current?.incognito, active, rememberActive]);
-  // A successful monitor tick leaves the last job intact. Keep its details
-  // accessible after recovery, even for a failed probe that wrote no log.
-  const recoveredAttach = recoveredAttachJob(status);
   const outdatedAttachNotice = isAttachError(toast) &&
-    (busy || !running || status?.ready || status?.job?.canceled);
+    (busy || !running || status?.ready || pastAttach || status?.job?.canceled);
   useEffect(() => {
     if (!toast) return;
     if (outdatedAttachNotice) {
@@ -2908,7 +2906,7 @@ function App() {
                       )}
                     </div>
                   )}
-                  {!storageRecovery && !setupProgress && status.job?.error && !recoveredAttach && (
+                  {!storageRecovery && !setupProgress && status.job?.error && !pastAttach && (
                     <div className="start-error" role="alert">
                       <strong>{status.job.message ? localizeBackendMessage(status.job.message, tr) : tr("本次操作未完成")}</strong>
                       <p><SafetyMessage message={status.job.error} /></p>
@@ -2925,7 +2923,7 @@ function App() {
                       )}
                     </div>
                   )}
-                  {!setupProgress && (recoveredAttach || (status.job?.log && (busy || status.job.error || !running || !status.ready))) && (
+                  {!setupProgress && (pastAttach || (status.job?.log && (busy || status.job.error || !running || !status.ready))) && (
                     <button
                       className="text-button details-link"
                       onClick={() => setDetails(true)}
@@ -3234,7 +3232,7 @@ function App() {
         </Modal>
       )}
       {details && (
-        <Modal title={recoveredAttach ? tr("上次连接失败，现已恢复") : tr("操作详情")} wide onClose={() => setDetails(false)}>
+        <Modal title={pastAttach && status.ready ? tr("上次连接失败，现已恢复") : tr("操作详情")} wide onClose={() => setDetails(false)}>
           <div className="modal-body">
             <p><SafetyMessage message={status.job.message} /></p>
             {status.job.error && (
