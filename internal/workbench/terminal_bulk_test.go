@@ -98,10 +98,20 @@ func TestTerminalCountsAndBulkActionsTouchOnlyTheirState(t *testing.T) {
 
 func TestTerminalBulkActionsSkipLoginReplacement(t *testing.T) {
 	var manager terminalManager
+	manager.setLimit(1)
 	t.Cleanup(manager.close)
 	login, loginFile := startControlledRequest(t, &manager, terminalRequest{loginDraft: &claudeSelection{}}, "claude-login")
 	exitNormally(t, login, loginFile)
 	old := targetOf(login)
+	if err := manager.canStart(); !errors.Is(err, errTerminalLimit) {
+		t.Fatalf("pending login lost its slot: %v", err)
+	}
+	if got := manager.counts(); got != (terminalCounts{Ended: 1}) {
+		t.Fatalf("pending login counted as running: %+v", got)
+	}
+	if stopped, skipped, _ := manager.stopRunning([]terminalTarget{old}, time.Second); len(stopped) != 0 || !slices.Equal(skipped, []string{login.id}) {
+		t.Fatalf("pending login: stopped=%v skipped=%v", stopped, skipped)
+	}
 	if login.summary()["login_pending"] != true {
 		t.Fatal("the workbench must not offer to dismiss an ended login still waiting for its replacement")
 	}
@@ -182,6 +192,7 @@ func TestBulkStopDeadlineIncludesBlockedPTYClose(t *testing.T) {
 
 func TestBulkStopKeepsLoginTabWithoutAllowingReplacement(t *testing.T) {
 	var manager terminalManager
+	manager.setLimit(1)
 	t.Cleanup(manager.close)
 	login, _ := startControlledRequest(t, &manager, terminalRequest{loginDraft: &claudeSelection{}}, "claude-login")
 	stopped, skipped, failed := manager.stopRunning([]terminalTarget{targetOf(login)}, time.Second)
@@ -190,6 +201,9 @@ func TestBulkStopKeepsLoginTabWithoutAllowingReplacement(t *testing.T) {
 	}
 	if manager.get(login.id) != login || !login.ended() || login.replaceable() {
 		t.Fatal("a stopped login must keep its tab without opening a replacement")
+	}
+	if err := manager.canStart(); err != nil {
+		t.Fatalf("stopped login held its slot: %v", err)
 	}
 	if got := login.summary()["login_pending"]; got != false {
 		t.Fatalf("stopped login still protected from bulk cleanup: %v", got)
@@ -689,4 +703,68 @@ func TestLoweringHighMaxTerminalsPreservesUsedHistoryCapacity(t *testing.T) {
 			t.Fatal("second ended tab should remain when only one slot over capacity 16 is needed")
 		}
 	})
+}
+
+func TestFullTerminalManagerRejectsNewLoginsBeforeAccountSetup(t *testing.T) {
+	s := testServer(t)
+	t.Cleanup(s.terminals.close)
+	markTestVMRunning(t, s)
+	s.ready = true
+	s.preferences.MaxTerminals = 1
+	s.terminals.setLimit(1)
+	startControlledTerminal(t, &s.terminals, nil, false, "shell")
+	s.desktopAction = func(context.Context, string, claudeAccount, string) error {
+		t.Error("full manager opened an account browser")
+		return nil
+	}
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.rememberSharedProject(project); err != nil {
+		t.Fatal(err)
+	}
+	// An account registered separately must survive a refused authorization.
+	named := parityDecode[desktopEntry](t, parityUI(t, s, "POST", "/api/claude-account-browsers", map[string]string{"label": "Personal"}, http.StatusOK))
+	for _, body := range []map[string]any{
+		{"kind": "claude-login", "background_login": true},
+		{"kind": "claude-login", "background_login": true, "claude_account_id": named.AccountID},
+		{"kind": "claude", "claude_account_id": "login", "workspace": project},
+	} {
+		for range 2 {
+			parityUI(t, s, "POST", "/api/terminals", body, http.StatusConflict)
+		}
+	}
+	list, err := s.loadClaudeAccounts()
+	if err != nil || len(list.Accounts) != 1 || list.find(named.AccountID) == nil || list.PendingLogin != "" {
+		t.Fatalf("after capacity rejection: accounts=%d pending=%t err=%v", len(list.Accounts), list.PendingLogin != "", err)
+	}
+}
+
+func TestTerminalEvictionSkipsPendingLoginAfterLoweringLimit(t *testing.T) {
+	var manager terminalManager
+	t.Cleanup(manager.close)
+	manager.setLimit(terminalLimit + 1)
+	login, file := startControlledRequest(t, &manager, terminalRequest{loginDraft: &claudeSelection{}}, "claude-login")
+	exitNormally(t, login, file)
+
+	// The oldest entry is awaiting replacement. Fill the rest with ended shells.
+	var history []*terminalSession
+	for range terminalLimit {
+		shell, file := startControlledRequest(t, &manager, terminalRequest{}, "shell")
+		exitNormally(t, shell, file)
+		history = append(history, shell)
+	}
+	manager.setLimit(2)
+	startControlledTerminal(t, &manager, nil, false, "shell")
+	if manager.get(login.id) != login || manager.get(history[0].id) != nil || len(manager.snapshot()) != terminalLimit+1 {
+		t.Fatal("new shell must evict only the oldest finished shell")
+	}
+	if err := manager.canStart(); !errors.Is(err, errTerminalLimit) {
+		t.Fatalf("pending login and shell should fill both slots: %v", err)
+	}
+	startControlledTerminal(t, &manager, login, false, "claude")
+	if manager.counts().Running != 2 || manager.get(history[1].id) != history[1] {
+		t.Fatal("replacement must reuse its slot without evicting history")
+	}
 }
