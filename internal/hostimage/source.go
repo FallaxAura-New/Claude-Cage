@@ -4,6 +4,7 @@
 package hostimage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -173,10 +174,21 @@ func Load(cache string) (Plan, error) {
 		return plan, err
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 32<<10))
+	const limit = 32 << 10
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return plan, err
+	}
+	if len(data) > limit {
+		return plan, errors.New("系统镜像来源记录过大")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&plan); err != nil {
 		return plan, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return Plan{}, errors.New("系统镜像来源记录格式无效")
 	}
 	return plan, plan.Validate()
 }

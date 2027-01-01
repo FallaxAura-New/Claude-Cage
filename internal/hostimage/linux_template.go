@@ -78,19 +78,27 @@ func WriteLinuxTemplate(state string, plan Plan) error {
 func ClearLinuxTemplate(state string, plan Plan) error {
 	dir := filepath.Join(state, "guest-media")
 	path := filepath.Join(dir, "host-system.yaml")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	// An interrupted write or clear can leave either file on its own.
+	// Check both before removing either, including on a retry.
+	current, err := Load(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	expected, err := linuxTemplateData(plan)
-	if err != nil || string(expected) != string(data) {
+	if err == nil && current != plan {
 		return errors.New("本机系统模板归属已变化")
 	}
-	if err := os.Remove(path); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err == nil {
+		expected, err := linuxTemplateData(plan)
+		if err != nil || string(expected) != string(data) {
+			return errors.New("本机系统模板归属已变化")
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(filepath.Join(dir, sourceRecord)); !errors.Is(err, os.ErrNotExist) {
 		return err
