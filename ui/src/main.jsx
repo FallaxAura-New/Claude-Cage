@@ -2961,7 +2961,8 @@ function App() {
                       ? status.ready
                         ? isRemoteClient() ? "文件保存在云端" : ""
                         : "环境运行中 · 浏览器待恢复"
-                      : "")} />}
+                      : "")} />
+                }
               </span>
               {status.job?.log && (
                 <button aria-label={tr("操作详情")} onClick={() => setDetails(true)}>
