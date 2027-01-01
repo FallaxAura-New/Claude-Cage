@@ -776,8 +776,9 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 	}
 	input["cli_id"], input["connection"] = record.CLIID, record.Connection
 	var response struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
+		OK          bool   `json:"ok"`
+		Error       string `json:"error"`
+		ReceiptOnly bool   `json:"receipt_only"`
 	}
 	if err := s.runCLIChannel(ctx, "rpc", input, &response); err != nil {
 		return mobileSession{}, err
@@ -801,7 +802,7 @@ func (s *Server) terminalConversationAction(ctx context.Context, id string, inpu
 		}
 		view := record.snapshot()
 		requestID, _ := input["request_id"].(string)
-		if findMobileTurn(record, requestID) == nil {
+		if !response.ReceiptOnly && findMobileTurn(record, requestID) == nil {
 			text, _ := input["text"].(string)
 			view.Turns = append(view.Turns, mobileTurn{ID: requestID, Prompt: text, Status: "queued"})
 		}

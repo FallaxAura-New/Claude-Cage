@@ -90,6 +90,9 @@ def watch(request):
             return name in active
         return name == "state.json"
 
+    def fresh(state, timestamp):
+        return not state.get("closed") and isinstance(timestamp, (int, float)) and time.time() - timestamp <= max_age
+
     def scan():
         changed = False
         for conn in active:
@@ -105,20 +108,21 @@ def watch(request):
             changed = True
             state = read_json(path)
             updated = state.get("updated_at")
-            fresh = isinstance(updated, (int, float)) and time.time() - updated <= max_age and not state.get("closed")
             done = state.get("turn_done")
             done = done if isinstance(done, int) and done > 0 else 0
             if done > last_done.get(conn, 0):
                 last_done[conn] = done
-                if fresh:
+                # Later activity or /clear can advance updated_at without a new completion.
+                cli_id = state.get("cli_id", "")
+                if state.get("turn_done_cli_id", cli_id) == cli_id and fresh(state, state.get("turn_done_at", updated)):
                     emit({"id": f"{conn}:turn:{done}", "event": "turn_completed", "connection": conn,
-                          "cli_id": state.get("cli_id", ""), "seq": done})
+                          "cli_id": cli_id, "seq": done})
             approvals = state.get("approvals") if isinstance(state.get("approvals"), list) else []
             for item in approvals:
                 aid = item.get("id") if isinstance(item, dict) else None
                 if isinstance(aid, str) and aid and aid not in seen_approvals:
                     seen_approvals.add(aid)
-                    if fresh:
+                    if fresh(state, updated):
                         emit({"id": f"{conn}:approval:{aid}", "event": "approval_requested", "connection": conn,
                               "cli_id": state.get("cli_id", "")})
         return changed

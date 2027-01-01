@@ -1071,6 +1071,66 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual([(t["status"], t["text"]) for t in turns],
                              [("interrupted", ""), ("interrupted", "")])
 
+    def test_desktop_prompt_after_resume_owns_live_reply_and_approval(self):
+        config = self.home / ".claude"
+        path = self.history(self.session, self.project, [{"type": "user", "message": {"content": "first"}}])
+        partial = json.dumps({"type": "user", "uuid": str(uuid.uuid4()), "message": {"content": "earlier"}})
+        with path.open("a") as out:
+            out.write(partial[:-1])
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), closed=True,
+                         sent=[{"id": str(uuid.uuid4()), "text": "lost"}])
+
+        def resume():
+            connection = str(uuid.uuid4())
+            with patch.object(channel, "migrate_cage_policy"), patch.object(channel, "active_session", return_value=False), \
+                    patch.object(channel.os, "execvpe"):
+                channel.launch({"id": connection, "resume": self.session, "prefix": ["claude"]})
+            with channel.state_file(connection) as state:
+                state.update(busy=True, display={"text": "live"}, approvals=[{"id": "approval"}])
+            return connection
+
+        connection = resume()
+        # A row that began before the interruption may finish after launch.
+        with path.open("a") as out:
+            out.write(partial[-1:] + "\n")
+        turns = channel.view(config, self.session)["turns"]
+        self.assertEqual([(t["prompt"], t["status"], t["text"]) for t in turns],
+                         [("first", "completed", ""), ("earlier", "completed", ""), ("lost", "interrupted", "")])
+        with path.open("a") as out:
+            out.write(json.dumps({"type": "user", "uuid": str(uuid.uuid4()), "message": {"content": "desktop"}}))
+        def check_desktop():
+            turns = channel.view(config, self.session)["turns"]
+            self.assertEqual([t["prompt"] for t in turns], ["first", "earlier", "lost", "desktop"])
+            self.assertEqual((turns[-1]["status"], turns[-1]["text"], turns[-1]["approval"]["id"]),
+                             ("running", "live", "approval"))
+        check_desktop()
+        with channel.state_file(connection) as state:
+            state["closed"] = True
+        resume()
+        check_desktop()
+
+    def test_mobile_prompt_stays_after_older_interruptions_when_delivered(self):
+        config = self.home / ".claude"
+        old, current = sorted((str(uuid.uuid4()), str(uuid.uuid4())), reverse=True)
+        # Older helpers recorded the receipt order but no transcript boundary.
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(), requests={old: "a", current: "b"},
+                         sent=[{"id": old, "text": "A", "interrupted": True}, {"id": current, "text": "B"}])
+        turns = channel.view(config, self.session)["turns"]
+        self.assertEqual([(t["prompt"], t["status"]) for t in turns], [("A", "interrupted"), ("B", "queued")])
+        self.history(self.session, self.project, [
+            {"type": "user", "isMeta": True, "message": {"content": f'<channel request_id="{current}">\nB\n</channel>'}},
+        ])
+        with channel.state_file(self.session) as state:
+            state.update(busy=True, display={"text": "live"}, approvals=[{"id": "approval"}])
+        # Reading retires B from sent. Later polls must keep the same order.
+        for _ in range(2):
+            turns = channel.view(config, self.session)["turns"]
+            self.assertEqual([(t["prompt"], t["status"], t["text"]) for t in turns],
+                             [("A", "interrupted", ""), ("B", "running", "live")])
+            self.assertEqual(turns[-1]["approval"]["id"], "approval")
+
     def test_invalid_utf8_between_turns_cannot_move_a_reply_to_an_earlier_turn(self):
         path = self.history(self.session, self.project, [
             {"type": "user", "message": {"content": "first"}},
@@ -1506,6 +1566,39 @@ class ChannelTests(unittest.TestCase):
                 self.assertEqual(result["turns"], turns[-count:])
                 self.assertTrue(result["history_truncated"])
 
+    def test_clipped_history_and_live_deltas_keep_the_original_utf8_prefix(self):
+        config = self.home / ".claude"
+        prefix = "  " + "a" * (channel.REPLY_LIMIT - 5)
+        prompt = {"type": "user", "message": {"content": "ask"}}
+        def reply(text):
+            return {"type": "assistant", "message": {"content": text}}
+        self.history(self.session, self.project, [prompt, reply(prefix + "🙂"), reply("B"), prompt, reply(prefix + "abc")])
+        clipped, exact = channel.view(config, self.session)["turns"]
+        self.assertEqual(clipped["text"], prefix)
+        self.assertTrue(clipped["truncated"])
+        self.assertEqual(exact["text"], prefix + "abc")
+        self.assertFalse(exact.get("truncated"))
+
+        self.history(self.session, self.project, [prompt])
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(), busy=True)
+        for index, delta in enumerate((prefix, "🙂", "B")):
+            payload = {"hook_event_name": "MessageDisplay", "session_id": self.session,
+                       "message_id": "reply", "index": index, "delta": delta}
+            with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
+                channel.hook(self.session)
+            turn, = channel.view(config, self.session)["turns"]
+            self.assertEqual(turn["text"], prefix)
+            self.assertEqual(bool(turn.get("truncated")), index > 0)
+        self.assertEqual(channel.read_json(self.root / self.session / "state.json")["display"]["index"], 2)
+        # The joined history and display can exceed the limit independently.
+        self.history(self.session, self.project, [prompt, reply(prefix)])
+        with channel.state_file(self.session) as state:
+            state["display"] = {"text": "  next"}
+        turn, = channel.view(config, self.session)["turns"]
+        self.assertEqual(turn["text"], prefix + "\n\n ")
+        self.assertTrue(turn["truncated"])
+
     def test_history_pairs_tool_only_rows_and_keeps_task_notice(self):
         self.history(self.session, self.project, [
             {"type": "user", "message": {"content": "run"}},
@@ -1588,7 +1681,7 @@ class ChannelTests(unittest.TestCase):
         payload = {"hook_event_name": "SessionStart", "session_id": fresh, "source": "clear"}
         with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
             channel.hook(self.session)
-        self.assertEqual(rpc(action="send", cli_id=fresh, request_id=request, text="once"), {"ok": True})
+        self.assertEqual(rpc(action="send", cli_id=fresh, request_id=request, text="once"), {"ok": True, "receipt_only": True})
         self.assertFalse(select.select([process.stdout], [], [], 0.1)[0], "message was delivered twice")
         self.assertEqual(channel.view(self.home / ".claude", fresh)["turns"], [])
 
@@ -1750,6 +1843,25 @@ class ChannelTests(unittest.TestCase):
         ready = select.select([watcher.stdout], [], [], timeout)[0]
         self.assertTrue(ready, "watcher produced no event")
         return json.loads(watcher.stdout.readline())
+
+    def test_restarted_watcher_uses_actual_completion_time_and_session(self):
+        old, cleared = str(uuid.uuid4()), str(uuid.uuid4())
+        now = time.time()
+        for connection in (old, cleared):
+            with channel.state_file(connection) as state:
+                state.update(cli_id=self.session, busy=True)
+            when = now - 600 if connection == old else now
+            activity = ({"hook_event_name": "UserPromptSubmit", "session_id": self.session} if connection == old else
+                        {"hook_event_name": "SessionStart", "session_id": str(uuid.uuid4()), "source": "clear"})
+            stop = {"hook_event_name": "Stop", "session_id": self.session}
+            for payload, stamp in ((stop, when), (activity, now)):
+                with patch.object(channel.time, "time", return_value=stamp), \
+                        patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
+                    channel.hook(connection)
+        with channel.state_file(cleared) as state:
+            state["approvals"] = [{"id": "fresh"}]
+        watcher = self.watcher({"connections": [old, cleared], "heartbeat": 30})
+        self.assertEqual(self.read_event(watcher, timeout=15)["id"], f"{cleared}:approval:fresh")
 
     def test_watch_streams_fresh_events_for_active_connections(self):
         for inotify in (True, False):

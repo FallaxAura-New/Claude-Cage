@@ -191,6 +191,85 @@ func TestSharedSendReceiptSurvivesReadFailure(t *testing.T) {
 	}
 }
 
+func TestSharedSendReceiptAfterClearDoesNotRequeue(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	s, id, project := metadataFixture(t)
+	home := startTestAgentRegistry(t, s)
+	// Use the same interpreter in the isolated guest and its channel process.
+	if err := os.Symlink(python, filepath.Join(home, "bin", "python3")); err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.mobileCLI.record(s.profile, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.mobileCLI.summaries(s.profile, map[string]bool{project: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	s.ready = true
+	connection := uuid.NewString()
+	terminal := s.terminals.get(record.TerminalID)
+	terminal.closed, terminal.connectionID, terminal.done = false, connection, nil
+	state := map[string]any{"cli_id": record.CLIID, "pid": os.Getpid(), "config": filepath.Join(home, ".claude"), "workspace": guestPath(project)}
+	if err := writePrivate(filepath.Join(home, ".local/share/workbench/cli-channels", connection, "state.json"), state); err != nil {
+		t.Fatal(err)
+	}
+	bridge := exec.CommandContext(t.Context(), python, "-I", "cli_channel.py", "serve", connection)
+	bridge.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	input, err := bridge.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := bridge.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { input.Close(); bridge.Wait() }()
+	// The ping is answered only after the channel is ready to receive messages.
+	fmt.Fprintln(input, `{"method":"notifications/initialized"}`)
+	fmt.Fprintln(input, `{"id":1,"method":"ping"}`)
+	if err := json.NewDecoder(output).Decode(new(json.RawMessage)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(session, requestID string) mobileSession {
+		t.Helper()
+		body := fmt.Sprintf(`{"request_id":%q,"text":"hello"}`, requestID)
+		w := request(s, "POST", "/api/mobile/cli/sessions/"+session+"/messages", s.origin, body, true)
+		var view mobileSession
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.AcknowledgedRequestID != requestID {
+			t.Fatalf("send receipt: %d %s", w.Code, w.Body)
+		}
+		return view
+	}
+	old := uuid.NewString()
+	for range 2 { // Admission and retry before the CLI has written its history.
+		if view := send(id, old); len(view.Turns) != 1 || view.Turns[0].ID != old || view.Turns[0].Status != "queued" {
+			t.Fatalf("missing queued message: %+v", view.Turns)
+		}
+	}
+	clear := exec.CommandContext(t.Context(), python, "-I", "cli_channel.py", "hook", connection)
+	clear.Env = bridge.Env
+	clear.Stdin = strings.NewReader(fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"clear","session_id":%q}`, uuid.NewString()))
+	if out, err := clear.CombinedOutput(); err != nil {
+		t.Fatalf("clear: %v %s", err, out)
+	}
+	if err := s.discoverTerminalConversations(t.Context(), []string{project}); err != nil {
+		t.Fatal(err)
+	}
+	if terminal.sharedID == "" || terminal.sharedID == id {
+		t.Fatal("clear did not create a new session")
+	}
+	if view := send(terminal.sharedID, old); len(view.Turns) != 0 {
+		t.Fatalf("old message reappeared after clear: %+v", view.Turns)
+	}
+}
+
 func TestSessionCatalogActivity(t *testing.T) {
 	s, id, project := metadataFixture(t)
 	record, err := s.mobileCLI.record(s.profile, id)
