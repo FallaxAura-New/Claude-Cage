@@ -9,10 +9,26 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/paths"
 	"github.com/pbnjay/memory"
 )
+
+// DefaultConfigPath is the configuration used by a local launcher
+// without an explicit environment override.
+func DefaultConfigPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude-cage", "config.json")
+}
+
+// The SDK takes one executable, with no space for a subcommand.
+func ThirdPartyExecutable() string {
+	if runtime.GOOS == "windows" {
+		return "cage-claude.exe"
+	}
+	return "cage-claude"
+}
 
 // Executable returns the path for launching Cage again and locating its
 // bundled resources. On macOS os.Executable can name the install-cli link,
@@ -20,6 +36,11 @@ import (
 // already resolves the executable and Windows adds the app directory to PATH.
 func Executable() (string, error) {
 	exe, err := os.Executable()
+	// Windows ships the same signed program under both names. Always
+	// re-launch the primary one for the controller and its subprocesses.
+	if err == nil && runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(exe), ThirdPartyExecutable()) {
+		return filepath.Join(filepath.Dir(exe), "cage.exe"), nil
+	}
 	if err != nil || runtime.GOOS != "darwin" {
 		return exe, err
 	}

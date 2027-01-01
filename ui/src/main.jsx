@@ -2997,6 +2997,7 @@ function App() {
       <BrowserUploads requests={status.ready ? browser.uploads : []} onStatus={notify} />
       {settingsOpen && (
         <SettingsPanel
+          claudeAccounts={claudeProfiles.accounts}
           notificationPreferences={notificationPreferences}
           current={settings}
           status={status}

@@ -460,7 +460,12 @@ func HostCLIWithOptions(ctx context.Context, config, action string, args []strin
 }
 
 func (messages cliMessages) run(ctx context.Context, config, action string, args []string, options HostCLIOptions, in, out, errOut *os.File) (int, error) {
-	if options.CloseOnDisconnect && action != "run" {
+	if action == ThirdPartyAction {
+		if _, err := enabledThirdParty(filepath.Dir(config)); err != nil {
+			return 1, err
+		}
+	}
+	if options.CloseOnDisconnect && action != "run" && action != ThirdPartyAction {
 		return 2, errors.New("--cage-close-on-disconnect 只能用于 cage claude")
 	}
 	if action == "up" {
@@ -631,7 +636,7 @@ func (messages cliMessages) run(ctx context.Context, config, action string, args
 		}
 		return 0, nil
 	}
-	if status.Running && status.NetworkOpen != nil && !*status.NetworkOpen && (action == "login" || !cliGlobal(args) && !cliSubcommand(args)) {
+	if status.Running && status.NetworkOpen != nil && !*status.NetworkOpen && (action == "login" || !cliOutsideProject(action, args) && !cliSubcommand(args)) {
 		if status.NetworkPaused {
 			fmt.Fprintln(errOut, messages.text("Cage 已暂停联网，可在工作台恢复。"))
 		} else {
@@ -639,7 +644,7 @@ func (messages cliMessages) run(ctx context.Context, config, action string, args
 		}
 	}
 	var dir string
-	if (action == "run" || action == "run-by-name") && !cliGlobal(args) {
+	if isCLIRun(action) && !cliOutsideProject(action, args) {
 		dir, err = os.Getwd()
 		if err != nil {
 			return 1, err
@@ -695,7 +700,7 @@ func (messages cliMessages) cliExchange(ctx context.Context, controller *desktop
 	defer stop()
 	// Send only the calling terminal's color capability. The controller can
 	// outlive this terminal and have different environment variables.
-	if in.Action == "run" || in.Action == "run-by-name" {
+	if isCLIRun(in.Action) {
 		color := os.Getenv("COLORTERM")
 		in.TrueColor = color == "truecolor" || color == "24bit"
 	}

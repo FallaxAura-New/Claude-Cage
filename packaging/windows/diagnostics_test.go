@@ -3,6 +3,7 @@ package windows
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -210,15 +211,24 @@ func TestBusyApplicationImageIsReported(t *testing.T) {
 	}
 
 	images := probedImages(t, macroBody(t, text, "ProbeApplicationStopped"))
-	if len(images) != 4 || images[3] != `resources\runtime\qemu\qemu-system-x86_64.exe` {
+	want := []string{
+		"Cage.exe",
+		`resources\cage.exe`,
+		`resources\cage-claude.exe`,
+		`resources\mihomo.exe`,
+		`resources\runtime\qemu\qemu-system-x86_64.exe`,
+	}
+	if !slices.Equal(images, want) {
 		t.Fatalf("unexpected probed images %q", images)
 	}
 	for _, image := range images {
 		if strings.ContainsAny(image, "\":/$\r\n\t") || strings.HasPrefix(image, `\`) || strings.Contains(image, "..") {
 			t.Fatalf("%q is not a plain relative application path", image)
 		}
-		if !strings.Contains(text, `!insertmacro CheckStopped "`+image+`"`) {
-			t.Fatalf("%q is rechecked but not checked at checking_destination", image)
+		for _, name := range []string{"CheckDestination", "un.onInit"} {
+			if !strings.Contains(functionBody(t, text, name), `!insertmacro CheckStopped "`+image+`"`) {
+				t.Fatalf("%s does not check %q", name, image)
+			}
 		}
 	}
 	updater, err := os.ReadFile("../../desktop/windows/UpdateInstaller.cs")

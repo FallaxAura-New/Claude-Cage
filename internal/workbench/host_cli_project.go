@@ -21,6 +21,7 @@ type hostCLIUse struct {
 	account     string
 	profile     string
 	changesAuth bool
+	projectOnly bool
 	workspace   string
 	folders     []string
 	extra       []string
@@ -117,18 +118,27 @@ func (s *Server) cliExtraDir(value, cwd string, use *hostCLIUse) (string, error)
 	hostDir := value
 	if !filepath.IsAbs(hostDir) {
 		if strings.HasPrefix(value, "/") {
+			if use.projectOnly {
+				return "", nil
+			}
 			return value, nil
 		}
 		hostDir = filepath.Join(cwd, value)
 	}
 	resolved, err := paths.Resolve(hostDir)
 	if os.IsNotExist(err) {
+		if use.projectOnly {
+			return "", nil
+		}
 		return value, nil
 	} // It may be a guest-only path.
 	if err != nil {
 		return "", err
 	}
 	if _, err = os.Stat(resolved); os.IsNotExist(err) {
+		if use.projectOnly {
+			return "", nil
+		}
 		return value, nil
 	} else if err != nil {
 		return "", err
@@ -152,6 +162,10 @@ func (s *Server) cliExtraDir(value, cwd string, use *hostCLIUse) (string, error)
 			return "", err
 		}
 		use.folders = append(use.folders, root)
+	} else if use.projectOnly {
+		// Extra directories supplied by an SDK (e.g. a shared attachment
+		// cache) are not grants. Keep the normal CLI's explicit mounts.
+		return "", nil
 	} else {
 		if err := s.ensureProjectShare(resolved); err != nil {
 			return "", err
@@ -164,6 +178,24 @@ func (s *Server) cliExtraDir(value, cwd string, use *hostCLIUse) (string, error)
 func cliInfo(args []string) bool {
 	_, found := cliOption(args, "--help", "-h", "--version", "-v", "-V")
 	return found
+}
+
+// A provider's SDK discovery request has no user prompt. T3 Code runs
+// this in its private data directory. Do not mount or remember it.
+func cliOutsideProject(action string, args []string) bool {
+	if cliGlobal(args) {
+		return true
+	}
+	if action != ThirdPartyAction {
+		return false
+	}
+	_, ephemeral := cliOption(args, "--no-session-persistence")
+	input, _ := cliOption(args, "--input-format")
+	_, sources := cliOption(args, "--setting-sources")
+	settings, _ := cliOption(args, "--settings")
+	_, strict := cliOption(args, "--strict-mcp-config")
+	_, turn := cliOption(args, "--session-id", "--resume", "-r", "--continue", "-c")
+	return ephemeral && input == "stream-json" && sources && !turn && (strict || strings.Contains(settings, `"disableAllHooks":true`))
 }
 
 func cliGlobal(args []string) bool {
@@ -204,11 +236,12 @@ func cliWords(args []string) (string, string) {
 	return first, ""
 }
 
-// The executable still receives every token. This walk identifies just the
+// This walk identifies the
 // options for which the host must supply a service (a PTY, a mount or resume
 // ownership). An operand of another option must never grant a host directory.
 type cliArg struct {
 	key     string
+	keyAt   int
 	valueAt int
 	inline  bool
 	value   string
@@ -224,7 +257,7 @@ func walkCLIArgs(args []string, visit func(cliArg)) int {
 			continue
 		}
 		key, value, inline := strings.Cut(token, "=")
-		n := cliArg{key: key, valueAt: -1, inline: inline, value: value}
+		n := cliArg{key: key, keyAt: i, valueAt: -1, inline: inline, value: value}
 		if inline {
 			n.valueAt = i
 		}
@@ -278,15 +311,26 @@ func (s *Server) cliArguments(args []string, dir string, use *hostCLIUse) ([]str
 	out := slices.Clone(args)
 	var err error
 	var files []cliArg
+	var omitted []cliArg
 	end := walkCLIArgs(args, func(opt cliArg) {
 		if err != nil || opt.valueAt < 0 {
 			return
 		}
 		path := opt.value
 		switch opt.key {
+		case "--plugin-dir":
+			if !use.projectOnly {
+				files = append(files, opt)
+				return
+			}
+			fallthrough
 		case "--add-dir":
 			path, err = s.cliExtraDir(opt.value, dir, use)
-		case "--settings", "--mcp-config", "--plugin-dir", "--append-system-prompt-file", "--system-prompt-file":
+			if use.projectOnly && path == "" {
+				omitted = append(omitted, opt)
+				return
+			}
+		case "--settings", "--mcp-config", "--append-system-prompt-file", "--system-prompt-file":
 			files = append(files, opt)
 			return
 		default:
@@ -320,6 +364,17 @@ func (s *Server) cliArguments(args []string, dir string, use *hostCLIUse) ([]str
 				}
 				break
 			}
+		}
+	}
+	// Remove from the end so a variadic --add-dir keeps its original
+	// option as long as any operand remains.
+	for _, opt := range slices.Backward(omitted) {
+		i := opt.valueAt
+		out = slices.Delete(out, i, i+1)
+		end--
+		if opt.keyAt == i-1 && (i == end || strings.HasPrefix(out[i], "-")) {
+			out = slices.Delete(out, i-1, i)
+			end--
 		}
 	}
 	if cliSubcommand(args) || cliGlobal(args) {
