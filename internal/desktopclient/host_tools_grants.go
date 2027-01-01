@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -81,10 +82,10 @@ func (g *HostGrants) update(change func(map[string]hostGrant) bool) error {
 	if !change(grants) {
 		return nil
 	}
-	return WritePrivate(g.Path, struct {
+	return writePrivate(g.Path, struct {
 		Version int                  `json:"version"`
 		Grants  map[string]hostGrant `json:"grants"`
-	}{1, grants})
+	}{1, grants}, durable.ReplaceLockedRecord)
 }
 
 // Allowed reports whether key was granted and still covers permissions.
