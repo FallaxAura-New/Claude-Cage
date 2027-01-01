@@ -820,7 +820,11 @@ def discover(request):
             if isinstance(entry, list) and len(entry) == 4 and entry[0] == sig and entry[3] == SUMMARY_CACHE_VERSION:
                 workspace, title = entry[1], entry[2]
             else:
-                workspace, title = history_summary(source, display=True)
+                try:
+                    workspace, title = history_summary(source, display=True)
+                except FileNotFoundError:
+                    current.discard(key)
+                    continue
                 summaries[key] = [sig, workspace, title, SUMMARY_CACHE_VERSION]
                 changed = True
             if not any(workspace_within(workspace, root) for root in allowed):

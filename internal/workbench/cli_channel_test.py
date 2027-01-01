@@ -1029,6 +1029,19 @@ class ChannelTests(unittest.TestCase):
             path.write_bytes(before[:before.rindex(b"\n")+1])
             self.assertTrue(channel.purge_session(request)["ok"])
 
+    def test_discovery_tolerates_transcript_removed_after_listing(self):
+        removed = self.history(self.session, self.project, [{"type":"user", "message":{"content":"gone"}}])
+        survivor = str(uuid.uuid4())
+        self.history(survivor, self.project, [{"type":"user", "message":{"content":"survivor"}}])
+        original = channel.history_summary
+        def remove_before_read(source, **kwargs):
+            if source == removed:
+                removed.unlink()
+            return original(source, **kwargs)
+        req = {"accounts":["default"],"workspaces":{self.project:self.project}}
+        with patch.object(channel,"running_sessions",return_value=[]), patch.object(channel,"history_summary",side_effect=remove_before_read):
+            self.assertEqual([(row["cli_id"],row["title"]) for row in channel.discover(req)],[(survivor,"survivor")])
+
     def test_discovery_summary_cache_follows_transcript_changes(self):
         path = self.history(self.session, self.project, [{"type":"user", "message":{"content":"first title"}}])
         request = {"accounts":["default"], "workspaces":{self.project:self.project}}
