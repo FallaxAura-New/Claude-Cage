@@ -544,8 +544,8 @@ export function installRemoteInput(
     if (event.altKey) restoreOption();
     acted();
   }, { capture: true, passive: true });
-  const say = (text) => {
-    if (!disposed) onStatus(text);
+  const say = (...args) => {
+    if (!disposed) onStatus(...args);
   };
   const shortcutKeys = (key, shift = false) => {
     const modifier = shortcutModifier();
@@ -709,7 +709,8 @@ export function installRemoteInput(
         }
         for (const key of shortcutKeys("v", shift)) await sendKey(...key);
         say("已粘贴");
-      }).catch(error => say(error.message || "剪贴板尚未同步，请重新复制后重试"))
+      }).catch(error => say(error.message || "剪贴板尚未同步，请重新复制后重试",
+        error.clipboardFileChanged ? "clipboard-change" : undefined))
         .finally(() => { if (prepared) prepared.dispose(); });
     }
     const preparation = preparePaste?.();

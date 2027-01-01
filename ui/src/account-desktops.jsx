@@ -913,7 +913,7 @@ export function DesktopPane({
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
-              onStatus: (text) => current.current.onStatus?.(text),
+              onStatus: (...args) => current.current.onStatus?.(...args),
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
           );

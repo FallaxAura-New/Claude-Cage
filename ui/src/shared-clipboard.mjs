@@ -241,7 +241,7 @@ export function shareClipboard({ connect, native, onStatus, setActive, interval 
     for (let attempt = 0; attempt < 50; attempt++) {
       if (attempt && (!visible || performance.now() >= deadline)) break;
       const result = await waitForSession(poll(false, true), signal);
-      if (result?.fileError) throw new Error(result.fileError);
+      if (result?.fileError) throw Object.assign(new Error(result.fileError), { clipboardFileChanged: true });
       if (result === "busy") {
         await waitForSession(new Promise(resolve => setTimeout(resolve, 40)), signal);
         continue;

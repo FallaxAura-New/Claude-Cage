@@ -12,7 +12,11 @@ const { browser, page, state, errors } = await createWorkbench({
   nativeRequest: request => {
     if (request.action === "clipboardWrite") { clipboard = { text: request.text }; revision++; return true; }
     if (request.action === "clipboardRevision") return revision;
-    if (request.action === "clipboardSyncRead") return { ...clipboard, revision };
+    if (request.action === "clipboardSyncRead") {
+      if (!clipboard.fileError) return { ...clipboard, revision };
+      if (request.defer_files) return { files_pending: true, revision };
+      throw new Error(clipboard.fileError);
+    }
     if (request.action === "clipboardSyncWrite") {
       if (request.revision !== revision) return { revision, superseded: true };
       clipboard = Object.fromEntries(Object.entries(request).filter(([key]) => ["text","png","files"].includes(key)));
@@ -39,9 +43,17 @@ try {
     assert.equal(display.stats.clipboardUpdates.length,count,"native writes must not echo");
   }
 
-  clipboard = { text:"new host copy" }; revision++;
   await page.locator(".remote-canvas canvas").click({ position:{ x:40,y:40 } });
   display.stats.keys.length = 0;
+  clipboard = { fileError: "文件“2026 年 12 月项目会议纪要（修订版）.docx”已变化，请重新复制" }; revision++;
+  assert.equal(await page.evaluate(() => window.cageEditAction("paste")), true);
+  const notice = page.locator(".status-feedback").filter({ hasText: clipboard.fileError });
+  await notice.waitFor();
+  assert.ok(await notice.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+    "the filename and copy-again instruction must fit the default window");
+  assert.deepEqual(display.stats.keys, []);
+
+  clipboard = { text:"new host copy" }; revision++;
   await page.keyboard.press("Meta+v");
   await waitFor(() => display.stats.keys.some(key => key.down && key.symbol === 118));
   assert.equal(display.stats.clipboardUpdates.at(-1).text,"new host copy");

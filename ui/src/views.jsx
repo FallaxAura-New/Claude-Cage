@@ -232,7 +232,7 @@ export const RemoteView = forwardRef(function RemoteView(
             },
             mode: () => current.current.keyboard,
             isActive: () => current.current.visible,
-            onStatus: (t) => current.current.onStatus(t),
+            onStatus: (...args) => current.current.onStatus(...args),
             onFallback: (...args) => current.current.onFallback(...args),
           });
           if (current.current.visible && !workbenchHasFocus()) client.focus();

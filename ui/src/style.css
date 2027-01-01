@@ -2585,6 +2585,15 @@ svg {
 .status-feedback {
   max-width: 35vw;
 }
+/* Keep the filename and recovery action together in the wrapping status popup. */
+.clipboard-change-feedback {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  margin-inline: auto;
+  max-width: 60rem;
+  container: status-bar / inline-size;
+}
 /* Narrow windows and wide sidebars can leave no room for a message. */
 @container status-bar (max-width: 60rem) {
   .status-bar .status-feedback.transient {
@@ -3267,6 +3276,11 @@ svg {
   }
 }
 @media (max-width: 520px) {
+  /* Leave the overlay sidebar's account and settings controls clear. */
+  .app:not(.sidebar-collapsed) .clipboard-change-feedback {
+    z-index: 13;
+    bottom: calc(100% + 6rem);
+  }
   .workspace-sidebar-stack,
   .ssh-sidebar {
     position: absolute;

@@ -535,7 +535,10 @@ function App() {
     if (newlyClosed) void claudeProfiles.load();
   }, [tabs, claudeProfiles.load]);
   // A plugin page may mark its notice as an error, shown in the error color.
-  const notify = (text, tone) => { setToast(text); setToastTone(tone === "error" ? "error" : ""); };
+  const notify = (text, tone) => {
+    setToast(tone === "clipboard-change" ? { clipboardChange: text } : text);
+    setToastTone(tone === "error" ? "error" : "");
+  };
   const handleDefaultDesktopRemoved = useCallback(() => {
     setDefaultDesktopRunning(false);
     setDefaultDesktopStopped(true);
@@ -2947,15 +2950,18 @@ function App() {
             {/* Messages sit in the free space and grow toward the start, so the
                 clock and controls after them keep their place as text changes. */}
             <span className="status-spacer">
-              <span className={`status-feedback${toast ? " transient" : ""}${toast && toastTone ? ` ${toastTone}` : ""}`} role="status">
-                <SafetyMessage message={toast ||
+              <span role="status" className={toast?.clipboardChange ? "clipboard-change-feedback" :
+                `status-feedback${toast ? " transient" : ""}${toast && toastTone ? ` ${toastTone}` : ""}`}>
+                {toast?.clipboardChange ? (
+                  <span className="status-feedback transient">{toast.clipboardChange}</span>
+                ) : <SafetyMessage message={toast ||
                   (busy
                     ? status.job.message
                     : running
                       ? status.ready
                         ? isRemoteClient() ? "文件保存在云端" : ""
                         : "环境运行中 · 浏览器待恢复"
-                      : "")} />
+                      : "")} />}
               </span>
               {status.job?.log && (
                 <button aria-label={tr("操作详情")} onClick={() => setDetails(true)}>
