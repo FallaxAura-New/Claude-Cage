@@ -167,7 +167,18 @@ def copy_to_workspace(source, size, workspace, name):
             name = with_extension(name, head, destination, temporary)
             root, extension = os.path.splitext(name)
             for number in range(1000):
-                candidate = name if number == 0 else f'{root} ({number}){extension}'
+                if number == 0:
+                    candidate = name
+                else:
+                    suffix = f' ({number})'
+                    budget = 255 - len(suffix)
+                    # A valid 255-byte original may already occupy the whole
+                    # filename limit. Keep its extension where possible, and
+                    # trim at UTF-8 boundaries before adding the copy number.
+                    first = len(root[0].encode('utf-8'))
+                    ext = extension.encode('utf-8')[:budget - first].decode('utf-8', errors='ignore')
+                    stem = root.encode('utf-8')[:budget - len(ext.encode('utf-8'))].decode('utf-8', errors='ignore')
+                    candidate = f'{stem}{suffix}{ext}'
                 try:
                     # The complete file is published without replacing any entry.
                     os.link(temporary, candidate, src_dir_fd=destination, dst_dir_fd=destination, follow_symlinks=False)

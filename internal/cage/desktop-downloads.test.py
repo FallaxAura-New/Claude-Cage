@@ -188,6 +188,35 @@ class DesktopDownloadsTests(unittest.TestCase):
         self.assertFalse(interrupted.snapshot()[0]['retryable'])
         with self.assertRaises(ValueError): interrupted.retry(item['id'])
 
+    def test_retry_remains_available_when_manifest_write_fails(self):
+        def fail(*args):
+            raise OSError('test destination full')
+        self.manager.copier = fail
+        target = Path(self.manager.begin('retry-manifest.txt'))
+        target.write_bytes(b'complete file')
+        item = self.wait()
+        self.assertEqual(item['state'], 'failed')
+        self.assertTrue(item['retryable'])
+        self.finished.clear()
+
+        # A temporary persistence failure must not leave a nonexistent save
+        # worker marked as running forever.
+        blocker = self.manager.manifest.with_suffix('.tmp')
+        blocker.mkdir()
+        with self.assertRaises(OSError):
+            self.manager.retry(item['id'])
+        retryable = self.manager.snapshot()[0]
+        self.assertEqual(retryable['state'], 'failed')
+        self.assertTrue(retryable['retryable'])
+        self.assertEqual(target.read_bytes(), b'complete file')
+
+        blocker.rmdir()
+        self.manager.copier = copy.copy_to_workspace
+        self.manager.retry(item['id'])
+        saved = self.wait()
+        self.assertEqual(saved['state'], 'saved')
+        self.assertEqual(Path(saved['path']).read_bytes(), b'complete file')
+
     def test_invalid_names_and_symlinks_never_copy_arbitrary_files(self):
         for name in ['', '..', '../secret', 'a/b', 'a\\b', 'a\x00b', 'a\nb']:
             with self.assertRaises(ValueError): self.manager.begin(name)
@@ -289,6 +318,51 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
         self.assertEqual(downloads.downloads_directory('/run/desktop-session'), base)
         self.assertEqual(downloads.downloads_directory(f'/run/desktop-{account_id}'), base / f'desktop-{account_id}')
         self.assertEqual(downloads.downloads_directory('/run/desktop-not-valid'), base)
+
+    def test_new_download_can_retry_when_initial_manifest_write_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'home' / 'Downloads'
+            folder.mkdir(parents=True)
+            workspace = root / 'shared'
+            workspace.mkdir()
+            manager = downloads.Downloads(root / 'private', str(workspace), copy.copy_to_workspace, home_dir=folder.parent)
+            target = folder / 'report.txt'
+            target.write_bytes(b'complete file')
+            blocker = manager.manifest.with_suffix('.tmp')
+            blocker.mkdir()
+            with self.assertRaises(OSError):
+                manager.resolve_open(str(target))
+            self.assertEqual(manager.snapshot(), [])
+            blocker.rmdir()
+            result = manager.resolve_open(str(target))
+            self.assertEqual(Path(result['path']).read_bytes(), b'complete file')
+
+    def test_uncommitted_failure_does_not_prune_saved_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'home' / 'Downloads'
+            folder.mkdir(parents=True)
+            workspace = root / 'shared'
+            workspace.mkdir()
+            manager = downloads.Downloads(root / 'private', str(workspace), copy.copy_to_workspace, home_dir=folder.parent)
+            for i in range(50):
+                target = folder / f'saved-{i}.txt'
+                target.write_bytes(b'saved')
+                manager.resolve_open(str(target))
+            history = manager.snapshot()
+
+            def fail(*args):
+                manager.manifest.with_suffix('.tmp').mkdir()
+                raise OSError('test destination full')
+
+            manager.copier = fail
+            target = folder / 'retry.txt'
+            target.write_bytes(b'complete file')
+            with self.assertRaises(ValueError):
+                manager.resolve_open(str(target))
+            self.assertEqual(manager.snapshot()[1:], history)
+            self.assertTrue(manager.snapshot()[0]['retryable'])
 
     def test_user_home_downloads_export_on_reveal_and_reject_hidden_or_symlinks(self):
         root = Path(tempfile.mkdtemp(prefix='cage-user-dl-'))
