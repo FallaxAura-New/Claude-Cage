@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/clipboardfiles"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -56,6 +57,22 @@ func readEvents(t *testing.T, s *Store) []Event {
 	}
 	return result
 }
+
+func TestRedactChangedClipboardFilename(t *testing.T) {
+	changed := (&clipboardfiles.SourceChangedError{Name: `合同 “甲方” "五月".txt`}).Error()
+	const summary = "Clipboard source file changed"
+	const ordinary = "剪贴板文件传递失败，请重新复制"
+	for _, tc := range []struct{ input, want string }{
+		{changed, summary},
+		{"IOException: " + changed + "\n   at Read()", "IOException: " + summary + "\n   at Read()"},
+		{ordinary, ordinary},
+	} {
+		if got := Redact(tc.input); got != tc.want {
+			t.Errorf("Redact(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
 func TestStreamRedactsSplitSecretsAndPrivateKeys(t *testing.T) {
 	s := New(t.TempDir())
 	w := s.Stream("proxy", "error")

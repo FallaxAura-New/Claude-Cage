@@ -18,6 +18,8 @@ var patterns = []struct {
 	replacement string
 }{
 	{regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`), ""},
+	// The client logs SourceChangedError directly and native shells wrap it.
+	{regexp.MustCompile(`文件“[^/\\\x00-\x1f\x7f]{1,255}”已变化，请重新复制`), "Clipboard source file changed"},
 	{regexp.MustCompile(`(?im)^(\s*(?:cookie|set-cookie|authorization|proxy-authorization)\s*[:=]).*$`), "${1} [redacted]"},
 	{regexp.MustCompile(`(?i)(host key mismatch, server send:)\s*[^\r\n"]+`), "${1} [redacted key]"},
 	{regexp.MustCompile(`(?is)-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]+-----|$)`), "[redacted key]"},
