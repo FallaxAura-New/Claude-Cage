@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -162,4 +163,71 @@ test('never overwrites an existing output, including an empty one', async t => {
   await writeFile(join(f.output, 'published-asset'), 'keep');
   await assert.rejects(prepareReleaseAssets({ inputs: [f.mac], output: f.output }), /Output must be a new directory/);
   assert.equal(await readFile(join(f.output, 'published-asset'), 'utf8'), 'keep');
+});
+
+async function packageFixture(t, scripts) {
+  const { root } = await fixture(t);
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  await mkdir(join(root, 'scripts'));
+  for (const script of scripts) {
+    await copyFile(new URL(script, import.meta.url), join(root, 'scripts', script));
+  }
+  await writeFile(join(root, 'VERSION'), '1.2.3-rc\n');
+  const stub = (name, body) => writeFile(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const run = (args, env = {}) => spawnSync('bash', args, {
+    cwd: root, encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
+  });
+  return { root, stub, run };
+}
+
+test('Linux build and packaging reject an older backend even with a current VERSION file', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { root, stub, run } = await packageFixture(t, ['build-linux.sh', 'package-linux.sh', 'linux-desktop-env.sh']);
+  await stub('uname', 'if [ "$1" = -s ]; then echo Linux; else echo x86_64; fi');
+  await stub('pkg-config', 'exit 0');
+  await stub('cc', 'echo compiling; exit 77');
+  await stub('install', 'echo packaging; exit 77');
+  await writeFile(join(root, 'scripts/fetch-linux-proxy-core.sh'), 'exit 0\n');
+  for (const [dir, args, marker] of [
+    ['bin', ['scripts/build-linux.sh', '--prebuilt-backend'], 'compiling'],
+    ['linux-amd64/app', ['scripts/package-linux.sh', '--skip-build'], 'packaging'],
+  ]) {
+    const app = join(root, '_output', dir);
+    await mkdir(app, { recursive: true });
+    await writeFile(join(app, 'VERSION'), '1.2.3-rc\n');
+    await writeFile(join(app, 'cage'), '#!/bin/sh\nif [ "$1" = version ]; then echo "$ACTUAL"; fi\n', { mode: 0o755 });
+    const stale = run(args, { ACTUAL: '1.2.2' });
+    assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+    assert.match(stale.stderr, /backend version/i);
+    const matching = run(args, { ACTUAL: '1.2.3-rc' });
+    assert.equal(matching.status, 77, matching.stderr);
+    assert.equal(matching.stdout.trim(), marker);
+  }
+});
+
+test('macOS submits the freshly built application, including a custom output path', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { root, stub, run } = await packageFixture(t, ['package-macos.sh']);
+  await stub('uname', 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi');
+  await stub('ditto', 'cat "$4/build"; exit 77');
+  await stub('xcrun', 'exit 88');
+  await writeFile(join(root, 'scripts/build-app.sh'), [
+    'set -eu',
+    'app="${CAGE_BUILD_OUTPUT:-$PWD/_output/Cage.app}"',
+    'mkdir -p "$app"',
+    'echo current > "$app/build"',
+  ].join('\n'));
+  const previous = join(root, '_output/Cage.app');
+  await mkdir(previous, { recursive: true });
+  await writeFile(join(previous, 'build'), 'stale\n');
+  for (const output of [join(root, 'local build/Cage.app'), '']) {
+    const result = run(['scripts/package-macos.sh'], {
+      CAGE_BUILD_OUTPUT: output, CAGE_SIGNING_IDENTITY: 'fixture', CAGE_NOTARY_PROFILE: 'fixture',
+    });
+    assert.equal(result.status, 77, result.stderr);
+    assert.equal(result.stdout.trim(), 'current');
+  }
 });
