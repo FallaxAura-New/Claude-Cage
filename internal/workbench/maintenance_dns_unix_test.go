@@ -34,6 +34,7 @@ func TestMaintenanceFlushesCachedDNSFailureBeforeMirrorProbe(t *testing.T) {
 		{"resolver unavailable", "missing", "SERVFAIL 0"},
 		{"flush failed", "failed", "SERVFAIL 1"},
 		{"tool update", "available", "SERVFAIL 0"},
+		{"refresh running services", "available", "SERVFAIL 0"},
 		{"app install", "available", "SERVFAIL 0"},
 		{"forwarded startup", "available", "SERVFAIL 0"},
 		{"container startup", "available", "SERVFAIL 0"},
@@ -56,7 +57,7 @@ func TestMaintenanceFlushesCachedDNSFailureBeforeMirrorProbe(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				err = StartGuestServices(t.Context(), target.configPath, &script, io.Discard)
+				err = StartGuestServices(t.Context(), target.configPath, tc.name != "refresh running services", &script, io.Discard)
 			}
 			if err != nil {
 				t.Fatal(err)

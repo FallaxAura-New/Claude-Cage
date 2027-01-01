@@ -20,6 +20,7 @@ import (
 
 // app is what the commands work with.
 type app struct {
+	booted         bool   // The current invocation started the project VM.
 	vmDir          string // Explicit VM directory for this invocation; empty uses the caller directory.
 	io             IO
 	ui             *ui.UI

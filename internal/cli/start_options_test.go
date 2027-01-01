@@ -23,10 +23,16 @@ func TestStartArgsResetAndReuse(t *testing.T) {
 	if code := se.run(plain...); code != 0 {
 		t.Fatalf("initial start: %d %s", code, se.out())
 	}
+	if !se.booted {
+		t.Fatal("initial boot was not reported")
+	}
 	name := vmname.Name(se.proj)
 	original := se.fake.VMs[name]
 	if code := se.run(plain...); code != 0 || se.fake.VMs[name] != original || strings.Contains(se.fake.CallLog(), "clone ") || strings.Contains(se.fake.CallLog(), "delete ") {
 		t.Fatalf("plain start replaced the VM: %d %s\n%s", code, se.out(), se.fake.CallLog())
+	}
+	if se.booted {
+		t.Fatal("refreshing services on a running VM was reported as a boot")
 	}
 	reset, err := StartArgs([]string{"--reset", "--repair"})
 	if err != nil || !slices.Equal(reset, []string{"--reset", "--repair", "run", "true"}) {
@@ -34,6 +40,9 @@ func TestStartArgsResetAndReuse(t *testing.T) {
 	}
 	if code := se.run(reset...); code != 0 || se.fake.VMs[name] == original || se.fake.VMs[name].Status != vm.Running {
 		t.Fatalf("reset did not replace and start the VM: %d %s", code, se.out())
+	}
+	if !se.booted {
+		t.Fatal("replacement VM boot was not reported")
 	}
 	if !strings.Contains(se.fake.CallLog(), "delete "+name+"\nclone "+vmname.Template+" "+name) {
 		t.Fatalf("reset did not delete then clone: %s", se.fake.CallLog())

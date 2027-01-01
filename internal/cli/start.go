@@ -593,6 +593,7 @@ func (s *start) boot() error {
 		host.WindowsStartHint(s.io.Stderr, ha)
 		return errStop
 	}
+	s.booted = true
 	s.recordPolicy()
 	return nil
 }

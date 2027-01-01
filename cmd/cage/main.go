@@ -745,11 +745,12 @@ func runGuestServiceStart(script string, stdio cli.IO, invoke func([]string, cli
 	return invoke([]string{"run", "bash", "-s"}, stdio)
 }
 
-func startEnvironment(args []string, stdio cli.IO, invoke func([]string, cli.IO) int, startServices func() error) int {
-	if result := invoke(args, stdio); result != 0 {
+func startEnvironment(args []string, stdio cli.IO, invoke func([]string, cli.IO) (int, bool), startServices func(bool) error) int {
+	result, booted := invoke(args, stdio)
+	if result != 0 {
 		return result
 	}
-	if err := startServices(); err != nil {
+	if err := startServices(booted); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintln(stdio.Stdout, "Cage local services are ready. External networking requires workbench verification.")

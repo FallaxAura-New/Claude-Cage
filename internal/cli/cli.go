@@ -52,22 +52,35 @@ func Main(args []string, io IO) int { return MainInVMDir(args, io, "") }
 
 // MainInVMDir lets Cage select its persistent VM without changing the host working directory.
 func MainInVMDir(args []string, io IO, dir string) int {
+	code, _ := mainInVMDir(args, io, dir)
+	return code
+}
+
+// MainWithBootStatus also reports whether this invocation booted the VM.
+// Starting services on an already running VM must not flush its DNS cache.
+func MainWithBootStatus(args []string, io IO) (int, bool) {
+	return mainInVMDir(args, io, "")
+}
+
+func mainInVMDir(args []string, io IO, dir string) (int, bool) {
 	ctx := context.Background()
 	if !needsState(args) {
-		return (&app{io: io}).main(ctx, args)
+		return (&app{io: io}).main(ctx, args), false
 	}
 	e, err := newApp(io)
 	if err != nil {
 		fmt.Fprintf(io.Stderr, "Error: %v\n", err)
-		return 1
+		return 1, false
 	}
 	e.vmDir = dir
-	return e.main(ctx, args)
+	code := e.main(ctx, args)
+	return code, e.booted
 }
 
 // main runs the command line. An app made only of io is enough for the
 // commands outside stateful.
 func (e *app) main(ctx context.Context, args []string) int {
+	e.booted = false
 	io := e.io
 	opts := newVMOpts()
 	lead, args, err := opts.takeAll(args)
