@@ -35,6 +35,7 @@ import { useWorkbenchReady } from "./use-workbench-ready";
 import {
   resolveDesktopEditTarget,
   resolveTextTransferTarget,
+  saveRename,
   supersedeDialog,
 } from "./workbench-dialog-state.mjs";
 import { api, native, nativeAvailable } from "./api";
@@ -244,6 +245,10 @@ function App() {
     [details, setDetails] = useState(false),
     [safetyOpen, setSafetyOpen] = useState(false),
     [quitting, setQuitting] = useState(null);
+  const renameInput = useRef(null);
+  React.useLayoutEffect(() => {
+    if (rename?.error) renameInput.current?.focus({ preventScroll: true });
+  }, [rename]);
   // The state keeps the width the user chose. A narrow window only limits
   // what is shown, so the choice comes back when the window grows again.
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
@@ -755,6 +760,8 @@ function App() {
     });
   }, [desktopOpen, managementPage, settingsOpen, dialog, busy, accountDesktops.catalog, accountDesktops.pending, activeDesktopID]);
   const openSettings = (section = "keyboard") => {
+    // Portaled menus and their key handlers live outside the inert workbench.
+    document.dispatchEvent(new Event("cage-close-menu"));
     setSafetyOpen(false);
     setSettingsSection(section);
     setSettingsOpen(true);
@@ -1106,7 +1113,7 @@ function App() {
     });
   };
   const terminalMenuAt = (location) => terminalChoice && (terminalChoice.anchor?.dataset.terminalLocation ?? "workspace") === location && (
-    <TerminalMenu choice={terminalChoice} busy={busy} profiles={claudeProfiles}
+    <TerminalMenu choice={terminalChoice} suspended={settingsOpen} busy={busy} profiles={claudeProfiles}
       atLimit={liveTerminalCount(tabs) + (enrollmentID ? 1 : 0) >= TERMINAL_LIMIT}
       usesOfficialCLI={(settings?.claude_terminal_command?.trim() || "claude") === "claude"}
       onClose={() => setTerminalChoice(null)}
@@ -2038,7 +2045,7 @@ function App() {
   const switchTabs = switchingTerminals ? openTerminals
     : dualBrowser ? browserTabs.filter(tab => current.id === rightId ? tab.id === rightId : tab.id !== rightId) : browserTabs;
   const renameTab = (tab) =>
-    setRename({ id: tab.id, title: tabName({ ...tab, incognito: false }, metadata, project, tr) });
+    setRename({ tab, title: tabName({ ...tab, incognito: false }, metadata, project, tr) });
   const updateSharedMetadata = async (tab, changes) => {
     const updated = await api("/terminals/" + tab.sessionId + "/metadata", changes);
     terminalListRevision.current++;
@@ -2057,12 +2064,14 @@ function App() {
       [id]: { ...metadata[id], pinned: !metadata[id]?.pinned },
     });
   };
-  const persist = (key, value, setter) => {
+  const persist = (key, value, setter, onError = notify) => {
     try {
       localStorage.setItem(clientStorageKey(key), JSON.stringify(value));
       setter(value);
+      return true;
     } catch {
-      notify("未能保存界面偏好，请检查本地存储空间。");
+      onError("未能保存界面偏好，请检查本地存储空间。");
+      return false;
     }
   };
   const updateProjectAppearance = (paths, value) => {
@@ -2075,7 +2084,7 @@ function App() {
       return false;
     }
   };
-  const changeTabMetadata = (next) => {
+  const changeTabMetadata = (next, onError) => {
     const currentPrivateIDs = new Set(tabs.filter(tab => tab.incognito).map(tab => tab.id));
     const privateIDs = new Set([...currentPrivateIDs, ...Object.keys(privateTabMetadata[tabLayoutKey] || {}).filter(id => id !== "order" && id !== "sessionOrder")]);
     const persistent = Object.fromEntries(Object.entries(next).filter(([id]) => !privateIDs.has(id)));
@@ -2084,10 +2093,11 @@ function App() {
       ...Object.fromEntries(Object.entries(next).filter(([id]) => currentPrivateIDs.has(id))),
       ...(next.order ? { order: next.order } : {}),
     } }));
-    persist(
+    return persist(
       "cage-tab-layout",
       { ...savedTabs, [tabLayoutKey]: persistent },
       setSavedTabs,
+      onError,
     );
   };
   const openedProject = async (path) => {
@@ -3061,53 +3071,50 @@ function App() {
           <form
             className="modal-body project-form"
             id="rename-tab"
-            onSubmit={async (event) => {
+            onSubmit={(event) => {
               event.preventDefault();
-              if (!rename.title.trim() || rename.saving) return;
+              const title = rename.title.trim();
+              if (!title || rename.saving) return;
+              const save = commit => saveRename(rename, setRename, commit);
               if (rename.project) {
                 const group = groups.find(item => item.workspace === rename.id) || { workspace: rename.id, folders: [rename.id] };
-                setRename((current) => current && { ...current, saving: true, error: "" });
-                try {
+                return save(async () => {
                   await api("/projects/save", {
                     workspace: group.workspace,
-                    name: rename.title.trim(),
+                    name: title,
                     folders: group.folders,
                   });
                   await refreshStatus.current?.();
-                  setRename(null);
-                } catch (error) {
-                  setRename((current) => current && { ...current, saving: false, error: error.message });
-                }
-                return;
+                });
               }
               if (rename.session) {
-                try {
-                  await api("/cli/sessions/" + rename.id + "/metadata", {title:rename.title.trim()});
-                  sessionsChanged(); setRename(null);
-                } catch (error) { notify(error.message); }
-                return;
+                return save(async () => {
+                  await api("/cli/sessions/" + rename.id + "/metadata", { title });
+                  sessionsChanged();
+                });
               }
-              const tab = tabs.find(tab => tab.id === rename.id);
-              if (tab?.cli_session_id) {
-                try {
-                  await updateSharedMetadata(tab, {title:rename.title.trim()});
-                  setRename(null);
-                } catch (error) { notify(error.message); }
-                return;
+              // A removed or replaced tab must not become a local rename.
+              const target = rename.tab;
+              const tab = tabs.find(item => item.id === target.id &&
+                item.generation === target.generation && item.cli_session_id === target.cli_session_id &&
+                Boolean(item.incognito) === Boolean(target.incognito));
+              const fail = error => setRename({ ...rename, error });
+              if (!tab) return fail("终端状态已变化，请重新打开会话");
+              if (tab.cli_session_id) {
+                return save(() => updateSharedMetadata(tab, { title }));
               }
-              changeTabMetadata({
+              const saved = changeTabMetadata({
                 ...metadata,
-                [rename.id]: {
-                  ...metadata[rename.id],
-                  title: rename.title.trim(),
-                },
-              });
-              setRename(null);
+                [tab.id]: { ...metadata[tab.id], title },
+              }, fail);
+              // Private titles live in memory even if storage is unavailable.
+              if (saved || tab.incognito) setRename(null);
             }}
           >
             <label htmlFor="tab-title">{rename.project ? tr("项目名称") : tr("标签名称")}</label>
             <input
               id="tab-title"
+              ref={renameInput}
               // Modal focuses this first field after recording the trigger
               // (pencil, menu item or F2 row) so closing can restore focus.
               disabled={rename.saving}
