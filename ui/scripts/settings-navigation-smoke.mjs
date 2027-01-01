@@ -57,7 +57,9 @@ for (const language of ["zh-CN", "ru", "ar"]) {
     // Focus must reveal the last item without moving the return button away.
     await back.focus();
     const count = await nav.getByRole("button").count();
-    for (let i = 0; i < count; i++) await page.keyboard.press("Tab");
+    // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+    const nextControl = process.platform === "darwin" && browser.browserType().name() === "webkit" ? "Alt+Tab" : "Tab";
+    for (let i = 0; i < count; i++) await page.keyboard.press(nextControl);
     assert.ok(await about.evaluate(el => {
       const area = el.closest("nav").getBoundingClientRect();
       const bounds = el.getBoundingClientRect();
