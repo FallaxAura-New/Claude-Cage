@@ -244,10 +244,14 @@ func (p *maintenanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 const maintenancePort = 18961
 
+// The workbench also runs vm-start to reapply services after updating tools
+// in a running VM. Only that child should preserve the guest's DNS cache.
+const toolUpdateSyncEnv = "CAGE_TOOL_UPDATE_SYNC"
+
 // The script and one-use local credential travel on SSH stdin, never argv.
 // APT_CONFIG is passed explicitly through sudo by the owned install scripts.
 func (opts maintenanceOptions) prepareScript(script, token string, container bool) string {
-	if opts.startGuestServices && !container && token == "" {
+	if opts.startGuestServices && !container && token == "" && os.Getenv(toolUpdateSyncEnv) != "true" {
 		// Boot-time mirror probes can cache SERVFAIL while the gate is
 		// closed. Refresh after the lease starts, before probing again.
 		script = `if command -v resolvectl >/dev/null 2>&1; then

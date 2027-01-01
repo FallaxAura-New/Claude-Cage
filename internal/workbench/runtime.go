@@ -349,6 +349,9 @@ func (s *Server) runCage(args ...string) error {
 		cmd.Env = append(cmd.Env, cage.InstallTLS12Env+"=1")
 	}
 	if boot {
+		job := s.jobs.snapshot()
+		toolSync := job.Running && job.Kind == "environment-tools" && len(args) == 1
+		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%t", toolUpdateSyncEnv, toolSync))
 		if v := resolvedGuestTheme(s.profile); v != "" {
 			cmd.Env = append(cmd.Env, cage.GuestThemeEnv+"="+v)
 		}

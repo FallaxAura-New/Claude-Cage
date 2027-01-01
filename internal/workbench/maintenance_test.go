@@ -369,6 +369,32 @@ func TestMaintenanceInstallersInheritNoProductIdentity(t *testing.T) {
 	}
 }
 
+func TestVMStartPreservesDNSDuringToolUpdateSync(t *testing.T) {
+	s := transferMountServer(t, true, "current")
+	s.exe = os.Args[0]
+	for _, tc := range []struct {
+		job   Job
+		flush bool
+	}{
+		{Job{Kind: "environment-tools", Running: true}, false},
+		{Job{Kind: "environment-tools"}, true},
+		{Job{Kind: "environment-update", Running: true}, true},
+		{Job{Kind: "start", Running: true}, true},
+	} {
+		// Re-enter the test binary as the vm-start child with runCage's environment.
+		out := filepath.Join(t.TempDir(), "guest.sh")
+		t.Setenv("CAGE_TEST_VM_START_SCRIPT", out)
+		s.setJobForTest(tc.job)
+		if err := s.runCage("vm-start"); err != nil {
+			t.Fatal(err)
+		}
+		script, err := os.ReadFile(out)
+		if err != nil || !strings.Contains(string(script), "echo services") || strings.Contains(string(script), "resolvectl flush-caches") != tc.flush {
+			t.Errorf("vm-start during %s (running=%t): expected services with DNS refresh=%t, err=%v", tc.job.Kind, tc.job.Running, tc.flush, err)
+		}
+	}
+}
+
 func TestMaintenanceFlushesCachedDNSFailureBeforeMirrorProbe(t *testing.T) {
 	startup := maintenanceOptions{startGuestServices: true}
 	for _, tc := range []struct {

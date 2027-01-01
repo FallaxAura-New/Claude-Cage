@@ -19,6 +19,13 @@ import (
 // serves one MCP tool reporting its arguments and process, after an
 // optional start-up delay.
 func TestMain(m *testing.M) {
+	if out := os.Getenv("CAGE_TEST_VM_START_SCRIPT"); out != "" && len(os.Args) > 1 && os.Args[1] == "vm-start" {
+		opts := maintenanceOptions{startGuestServices: true}
+		if err := os.WriteFile(out, []byte(opts.prepareScript("echo services", "", false)), 0600); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if calls := os.Getenv("CAGE_TEST_STOP_CALLS"); calls != "" && len(os.Args) > 1 && os.Args[1] == "stop" {
 		os.Exit(simulateInstanceStop(calls, os.Args[1:]))
 	}
