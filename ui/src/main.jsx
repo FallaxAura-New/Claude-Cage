@@ -717,16 +717,28 @@ function App() {
   const desktopFiles = useDesktopFiles(Boolean(status?.ready), notify, nativeDesktops, windowVisible);
   const downloads = [...(browser.downloads || []), ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
-  const settingsRevision = useRef(0);
-  const refreshSettings = async () => {
-    const revision = ++settingsRevision.current;
-    const results = await Promise.allSettled([api("/settings"), api("/proxy")]);
-    // A job poll and the settings panel can refresh the same save concurrently.
-    if (revision !== settingsRevision.current) return;
-    if (results[0].status === "fulfilled") setSettings(results[0].value);
-    else notify(results[0].reason.message);
-    if (results[1].status === "fulfilled") setProxy(results[1].value);
-    else setProxy(null);
+  const settingsRevisions = useRef({ requested: 0, applied: 0 });
+  const refreshSettings = async (terminalSettings = {}) => {
+    const revisions = settingsRevisions.current;
+    const revision = ++revisions.requested;
+    if (Object.keys(terminalSettings).length) {
+      // A confirmed save takes precedence over reads already in flight.
+      revisions.applied = revision;
+      setSettings(previous => ({ ...previous, ...terminalSettings }));
+    }
+    // Apply settings without waiting for the proxy. A failed read cannot supersede a successful one.
+    await Promise.all([
+      api("/settings").then(next => {
+        if (revision < revisions.applied) return;
+        revisions.applied = revision;
+        setSettings(next);
+      }, error => {
+        if (revision === revisions.requested) notify(error.message);
+      }),
+      api("/proxy").catch(() => null).then(next => {
+        if (revision === revisions.requested) setProxy(next);
+      }),
+    ]);
   };
   const displayDialog = (next) => {
     dialogRef.current = next;
@@ -3025,11 +3037,7 @@ function App() {
           workspace={workspace}
           initialSection={settingsSection}
           onClose={() => setSettingsOpen(false)}
-          onSaved={(terminalSettings = {}) => {
-            // The panel and terminal menu can be used before the refresh finishes.
-            if (Object.keys(terminalSettings).length) setSettings(previous => ({ ...previous, ...terminalSettings }));
-            return refreshSettings();
-          }}
+          onSaved={refreshSettings}
           onBrowserHome={next => setSettings(previous => ({ ...previous, ...next }))}
           onConfirm={confirm}
         />

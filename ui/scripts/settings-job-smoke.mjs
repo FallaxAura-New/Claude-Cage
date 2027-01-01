@@ -63,7 +63,14 @@ for (const scenario of ["normal", "success", "canceled", "expired", "mismatch", 
     await button(page, "设置").click();
     await button(nav, "通用").click();
     if (scenario === "canceled") await home.fill(draft);
-    if (scenario === "success") await limit.fill("1");
+    if (scenario === "success") {
+      await limit.fill("1");
+      // The successor's settings must reach the panel even while its proxy read is pending.
+      await page.route("**/api/proxy", async route => {
+        await release.promise;
+        return route.fallback();
+      }, { times: 1 });
+    }
     await page.getByRole("switch", { name: /本机启动的 Claude 正常退出后关闭标签/ }).click();
     const expected = scenario === "normal" ? submitted.id : successor.id;
     const updated = page.waitForResponse(async response =>
