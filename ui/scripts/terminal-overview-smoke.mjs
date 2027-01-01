@@ -186,6 +186,13 @@ try {
   assert.equal(await limit.getAttribute("aria-describedby"), await alert.getAttribute("id"));
   await page.getByRole("button", { name: "放弃修改", exact: true }).click();
   assert.equal(await limit.inputValue(), "5");
+
+  // If the Agent saves the same edits first, neither belongs to our next save.
+  await limit.fill("6");
+  await disconnect.click();
+  Object.assign(state.settings, { max_terminals: 6, close_host_terminals_on_disconnect: true });
+  state.status.job = { id: "same-settings", kind: "settings", running: false };
+  await save.waitFor({ state: "hidden" });
   await toggle.click();
   await save.click();
   await save.waitFor({ state: "hidden" });

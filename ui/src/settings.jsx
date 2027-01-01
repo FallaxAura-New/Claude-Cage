@@ -160,6 +160,15 @@ export function SettingsPanel({
   const hasTerminalSettings = validTerminalLimit(current.max_terminals);
   const terminalLimit = draft.max_terminals ?? current.max_terminals;
   const savedDisconnect = Boolean(current.close_host_terminals_on_disconnect);
+  // Once the host matches an edit, a later refresh must not revive it as a draft.
+  const limitMatches = hasTerminalSettings && draft.max_terminals === current.max_terminals;
+  const disconnectMatches = draft.close_host_terminals_on_disconnect === savedDisconnect;
+  if (limitMatches || disconnectMatches) {
+    const next = { ...draft };
+    if (limitMatches) delete next.max_terminals;
+    if (disconnectMatches) delete next.close_host_terminals_on_disconnect;
+    setDraft(next);
+  }
   const invalidLimit = hasTerminalSettings && !validTerminalLimit(terminalLimit);
   const settingsSnapshot = (value) => {
     const copy = {
@@ -173,11 +182,9 @@ export function SettingsPanel({
     if (!copy.location_ipinfo_fallback) delete copy.location_ipinfo_fallback;
     if (!copy.location_ip2location_fallback) delete copy.location_ip2location_fallback;
     if (!copy.auto_dismiss_host_terminals) delete copy.auto_dismiss_host_terminals;
-    if (Boolean(copy.close_host_terminals_on_disconnect) === savedDisconnect) delete copy.close_host_terminals_on_disconnect;
-    if (copy.max_terminals === current.max_terminals) delete copy.max_terminals;
     return JSON.stringify(copy);
   };
-  const changed = settingsSnapshot(draft) !== settingsSnapshot(current);
+  const changed = settingsSnapshot(draft) !== settingsSnapshot(withoutTerminalSettings(current));
   const environmentChanged = [
     "dns_url",
     "dns_fallback_urls",
@@ -245,7 +252,8 @@ export function SettingsPanel({
     if (!failed || job.settings_saved) {
       // A separate draft can keep the panel mounted after this save.
       setDraft(withoutTerminalSettings);
-      onSaved(pendingJob.terminalSettings);
+      // A replaced job confirms the save, but its values may no longer be current.
+      onSaved(job.superseded_by ? undefined : pendingJob.terminalSettings);
     }
     if (failed) {
       setStaticDraftOffer(job.recovery === "static-ip-draft-available");
@@ -920,7 +928,7 @@ export function SettingsPanel({
                       <small>{tr("关窗或意外断线会停止 Claude，保留标签和输出。已连接的终端也适用。锁定 Cage 时，仅带 --cage-close-on-disconnect 的会话会结束。")}</small>
                     </span>
                     <input type="checkbox" role="switch" checked={draft.close_host_terminals_on_disconnect ?? savedDisconnect}
-                      onChange={({ target: { checked } }) => update("close_host_terminals_on_disconnect", checked === savedDisconnect ? undefined : checked)} />
+                      onChange={({ target: { checked } }) => update("close_host_terminals_on_disconnect", checked)} />
                   </label>}
                   {hasTerminalSettings && <div className="settings-row">
                     <span className="settings-row-copy">
@@ -938,10 +946,7 @@ export function SettingsPanel({
                         aria-invalid={invalidLimit}
                         aria-describedby={invalidLimit ? "terminal-limit-error" : undefined}
                         value={terminalLimit}
-                        onChange={(event) => {
-                          const value = event.target.value === "" ? "" : event.target.valueAsNumber;
-                          update("max_terminals", value === current.max_terminals ? undefined : value);
-                        }}
+                        onChange={({ target }) => update("max_terminals", target.value === "" ? "" : target.valueAsNumber)}
                       />
                     </div>
                   </div>}
