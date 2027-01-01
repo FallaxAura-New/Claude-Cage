@@ -694,6 +694,11 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Even a fresh install can have an old grant for this name.
+	if err := s.revokeBeforePluginChange(body.ID, exists); err != nil {
+		requestError(w, err)
+		return
+	}
 	target := filepath.Join(pluginDir, body.ID)
 	aside := ""
 	if exists {
@@ -711,10 +716,6 @@ func (s *Server) installHostPluginDraft(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Security invariant: installing or replacing a plugin from a draft ALWAYS
-	// revokes any previous "always allow" grant for that plugin name, even when
-	// declared permissions did not change.
-	_ = s.hostGrantStore().RevokePlugin(body.ID)
 	// What the user entered for the plugin it replaces, secrets included, was
 	// entered for that program and is not handed to this one.
 	if exists {
