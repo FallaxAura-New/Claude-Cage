@@ -21,6 +21,9 @@ import time
 import uuid
 
 LIMIT = 2 * 1024 ** 3
+MANIFEST_LIMIT = 1024 * 1024
+ACTIVE_LIMIT = 50
+HISTORY_LIMIT = 50
 TEMP_SUFFIXES = ('.crdownload', '.part', '.tmp', '.download', '.opdownload')
 
 
@@ -137,11 +140,11 @@ class Downloads:
         self._watcher_stop = threading.Event()
         self.records = {}
         try:
-            if self.manifest.stat().st_size > 1024 * 1024:
+            if self.manifest.stat().st_size > MANIFEST_LIMIT:
                 raise ValueError('下载记录过大')
             records = json.loads(self.manifest.read_text())
             pending = {}
-            for item in records[-100:]:
+            for item in records:
                 if (not re.fullmatch(r'[a-f0-9-]{36}', item['id']) or not valid_name(item['name'])
                         or not valid_name(item['sourceName'])):
                     continue
@@ -157,6 +160,7 @@ class Downloads:
                     if item['retryable']:
                         pending[path] = item
                 self.records[item['id']] = item
+            self._trim_history(self.records)
         except (OSError, ValueError, TypeError, KeyError):
             self.records = {}
         if watch_user_downloads:
@@ -187,15 +191,41 @@ class Downloads:
         return stat.S_ISREG(info.st_mode) and (
             not item.get('sourcePath') or item.get('sourceStat') == _stat_fingerprint(info))
 
-    def persist(self):
-        finished = [key for key, item in self.records.items() if item['state'] in ('saved', 'failed', 'canceled')]
-        prune = set(finished[:-50])
+    def _check_capacity(self):
+        if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= ACTIVE_LIMIT:
+            raise ValueError('同时下载的文件过多，请等待下载完成')
+
+    @staticmethod
+    def _trim_history(records):
+        finished = [key for key, item in records.items()
+                    if item['state'] in ('saved', 'failed', 'canceled') and not item['retryable']]
+        for key in finished[:-HISTORY_LIMIT]:
+            del records[key]
+
+    def persist(self, *, registering=False):
+        # Stage pruning and changes to older failures until the manifest commits.
+        retained = self.records.copy()
+        for key, item in self.records.items():
+            if item['state'] == 'failed':
+                retryable = self._recoverable(item)
+                if retryable != item['retryable']:
+                    retained[key] = dict(item, retryable=retryable)
+        self._trim_history(retained)
+        data = json.dumps(list(retained.values()), ensure_ascii=False).encode()
+        if len(data) > MANIFEST_LIMIT:
+            if registering:
+                raise ValueError('下载记录过大，请先重试保存已有文件')
+            # A completed retry adds a path. Reserve the space saved by compact
+            # encoding for transfers we already accepted.
+            data = json.dumps(list(retained.values()), ensure_ascii=False, separators=(',', ':')).encode()
+            if len(data) > MANIFEST_LIMIT:
+                raise OSError(errno.EFBIG, '下载记录过大，请先重试保存已有文件')
         temporary = self.manifest.with_suffix('.tmp')
-        output = temporary.open('w')
+        output = temporary.open('wb')
         try:
             with output:
                 os.chmod(temporary, 0o600)
-                json.dump([item for key, item in self.records.items() if key not in prune], output, ensure_ascii=False)
+                output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
             temporary.replace(self.manifest)
@@ -203,9 +233,7 @@ class Downloads:
             with suppress(OSError):
                 temporary.unlink()
             raise
-        # Do not drop earlier records in memory until the new history is durable.
-        for key in prune:
-            del self.records[key]
+        self.records = retained
         self.state_changed.notify_all()
 
     def _register(self, item):
@@ -213,16 +241,24 @@ class Downloads:
         # attempt free to publish the file instead of waiting on this item.
         self.records[item['id']] = item
         try:
-            self.persist()
+            self.persist(registering=True)
         except Exception:
             del self.records[item['id']]
             raise
 
     def snapshot(self):
         with self.lock:
-            return [{key: value for key, value in item.items()
-                     if key not in ('sourceName', 'complete', 'sourcePath', 'sourceStat')}
-                    for item in reversed(list(self.records.values()))]
+            # Keep the existing poll size. More pending retries become visible
+            # as others finish, without dropping their sources from the manifest.
+            extra = len(self.records) - ACTIVE_LIMIT - HISTORY_LIMIT
+            visible = []
+            for item in self.records.values():
+                if extra > 0 and item['retryable']:
+                    extra -= 1
+                    continue
+                visible.append({key: value for key, value in item.items()
+                                if key not in ('sourceName', 'complete', 'sourcePath', 'sourceStat')})
+            return visible[::-1]
 
     def _wait_for_item(self, item, timeout=15.0):
         deadline = time.monotonic() + timeout
@@ -306,8 +342,7 @@ class Downloads:
                     if existing['state'] == 'failed':
                         raise ValueError(existing['error'])
                     raise ValueError('文件尚未保存完成，请稍后重试')
-                if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
-                    raise ValueError('同时下载的文件过多，请等待下载完成')
+                self._check_capacity()
                 key = str(uuid.uuid4())
                 item = dict(
                     id=key,
@@ -327,21 +362,11 @@ class Downloads:
             try:
                 with self.copy_lock:
                     result = self.copier(fd, info.st_size, self.workspace, candidate.name)
-                with self.lock:
-                    item.update(
-                        state='saved',
-                        path=result['path'],
-                        name=result['name'],
-                        receivedBytes=result['bytes'],
-                        totalBytes=result['bytes'],
-                        retryable=False,
-                    )
-                    item.pop('error', None)
-                    self.persist()
+                self._record_saved(item, result, auto_prompt)
                 return item
             except Exception as error:
                 self.failed(item, error)
-                raise ValueError(str(error)) from error
+                raise ValueError(item['error']) from error
         finally:
             os.close(fd)
 
@@ -496,8 +521,7 @@ class Downloads:
         if not valid_name(name):
             raise ValueError('下载文件名无效')
         with self.lock:
-            if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
-                raise ValueError('同时下载的文件过多，请等待下载完成')
+            self._check_capacity()
             key = str(uuid.uuid4())
             folder = self.directory / key
             folder.mkdir(mode=0o700)
@@ -569,13 +593,34 @@ class Downloads:
 
     def failed(self, item, error):
         with self.lock:
-            item.update(state='failed', error=str(error)[:300])
+            message = error.strerror if isinstance(error, OSError) and error.strerror else str(error)
+            item.update(state='failed', error=message[:300])
             item['retryable'] = self._recoverable(item)
             try:
                 self.persist()
             except OSError:
                 item['error'] = '无法保存下载记录，请检查客机可用空间'
                 self.state_changed.notify_all()
+
+    def _record_saved(self, item, result, auto_prompt):
+        with self.lock:
+            previous = item.copy()
+            item.update(state='saved', path=result['path'], name=result['name'],
+                        receivedBytes=result['bytes'], totalBytes=result['bytes'], retryable=False)
+            item.pop('error', None)
+            if not auto_prompt:
+                item['autoPrompt'] = False
+            # A successful retry belongs to the newest ordinary history.
+            self.records.pop(item['id'])
+            self.records[item['id']] = item
+            try:
+                self.persist()
+            except Exception:
+                # Waiters hold this object. Do not expose a saved result before
+                # the caller can record the manifest failure.
+                item.clear()
+                item.update(previous)
+                raise
 
     def save(self, item, auto_prompt=True):
         try:
@@ -596,13 +641,7 @@ class Downloads:
                     result = self.copier(source, info.st_size, self.workspace, item['sourceName'])
                 finally:
                     os.close(source)
-            with self.lock:
-                item.update(state='saved', path=result['path'], name=result['name'],
-                            receivedBytes=result['bytes'], totalBytes=result['bytes'], retryable=False)
-                item.pop('error', None)
-                if not auto_prompt:
-                    item['autoPrompt'] = False
-                self.persist()
+            self._record_saved(item, result, auto_prompt)
             # Retain the private source: applications may reuse a SaveFile URI.
         except Exception as error:
             self.failed(item, error)
@@ -614,6 +653,7 @@ class Downloads:
                 if item and item['state'] == 'failed':
                     item['retryable'] = False
                 raise ValueError('完整下载源文件不可用，请重新下载')
+            self._check_capacity()
             item.update(state='saving', retryable=False)
             try:
                 self.persist()

@@ -383,7 +383,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('文件操作无效')
             else:
                 raise ValueError('文件操作无效')
-            body, status = json.dumps(result).encode(), 200
+            # Polling combines multiple desktops. Do not expand every UTF-8
+            # filename and path to ASCII escapes on the shared channel.
+            body = json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode(errors='backslashreplace')
+            status = 200
         except Exception as error:
             body, status = str(error).encode(), 400
         self.send_response(status)

@@ -34,8 +34,8 @@ class DesktopDownloadsTests(unittest.TestCase):
         self.finished = threading.Event()
         self.manager = downloads.Downloads(self.root / 'private', str(self.workspace), copy.copy_to_workspace)
         original = self.manager.persist
-        def persist():
-            original()
+        def persist(**options):
+            original(**options)
             if self.manager.records and list(self.manager.records.values())[-1]['state'] in ('saved', 'failed', 'canceled'):
                 self.finished.set()
         self.manager.persist = persist
@@ -291,6 +291,93 @@ class DesktopDownloadsTests(unittest.TestCase):
         target = Path(self.manager.begin('allowed'))
         target.write_bytes(b'works')
         self.assertEqual(self.wait()['state'], 'saved')
+
+    def test_failed_final_manifest_does_not_report_or_replay_a_published_file(self):
+        blocker = self.manager.manifest.with_suffix('.tmp')
+        def publish(*args):
+            result = copy.copy_to_workspace(*args)
+            blocker.mkdir()
+            return result
+        self.manager.copier = publish
+        target = Path(self.manager.begin('report.txt'))
+        target.write_bytes(b'complete')
+        with self.manager.state_changed:
+            self.assertTrue(self.manager.state_changed.wait_for(
+                lambda: self.manager.snapshot()[0]['state'] == 'failed', timeout=5))
+        failed, = self.manager.snapshot()
+        self.assertNotIn('path', failed)
+        self.assertTrue(failed['retryable'])
+        blocker.rmdir()
+        restored = downloads.Downloads(self.manager.directory, str(self.workspace), copy.copy_to_workspace)
+        original = self.workspace / 'Downloads' / 'report.txt'
+        self.assertEqual(list(original.parent.iterdir()), [original])
+        restored.retry(failed['id'])
+        with restored.state_changed:
+            self.assertTrue(restored.state_changed.wait_for(
+                lambda: restored.snapshot()[0]['state'] == 'saved', timeout=5))
+        saved = Path(restored.snapshot()[0]['path'])
+        self.assertEqual(saved.name, 'report (1).txt')
+        self.assertEqual(saved.read_bytes(), original.read_bytes())
+        self.assertEqual(target.read_bytes(), b'complete')
+
+    def test_recoverable_source_survives_ordinary_history_and_restarts(self):
+        self.manager.copier = mock.Mock(side_effect=OSError('workspace full'))
+        source = Path(self.manager.begin('precious.txt'))
+        source.write_bytes(b'only complete copy')
+        first = self.wait()['id']
+        self.manager.copier = copy.copy_to_workspace
+        for i in range(51):
+            self.finished.clear()
+            Path(self.manager.begin(f'new-{i}.txt')).write_bytes(b'saved')
+            self.assertEqual(self.wait()['state'], 'saved')
+
+        restored = downloads.Downloads(self.manager.directory, str(self.workspace), copy.copy_to_workspace)
+        history = restored.snapshot()
+        self.assertEqual(sum(r['state'] == 'saved' for r in history), 50)
+        self.assertEqual([r['id'] for r in history if r['retryable']], [first])
+        restored.retry(first)
+        with restored.state_changed:
+            self.assertTrue(restored.state_changed.wait_for(
+                lambda: restored.snapshot()[0]['id'] == first and restored.snapshot()[0]['state'] == 'saved',
+                timeout=5))
+        self.assertEqual(Path(restored.snapshot()[0]['path']).read_bytes(), b'only complete copy')
+        self.assertEqual(source.read_bytes(), b'only complete copy')
+        self.assertEqual(len(restored.snapshot()), 50)
+
+    def test_full_history_keeps_active_and_refills_pending_retries(self):
+        self.manager.copier = mock.Mock(side_effect=OSError('workspace full'))
+        failed = set()
+        for i in range(51):
+            self.finished.clear()
+            Path(self.manager.begin(f'pending-{i}')).write_bytes(b'complete')
+            failed.add(self.wait()['id'])
+        # Fifty failures cannot block an unrelated SaveFile. Desktop has
+        # no discard action to free a slot when a source cannot be copied.
+        self.manager.copier = copy.copy_to_workspace
+        for i in range(50):
+            self.finished.clear()
+            Path(self.manager.begin(f'ordinary-{i}')).write_bytes(b'saved')
+            self.assertEqual(self.wait()['state'], 'saved')
+        restored = downloads.Downloads(self.manager.directory, str(self.workspace), copy.copy_to_workspace)
+        visible = {r['id'] for r in restored.snapshot() if r['retryable']}
+        self.assertEqual(len(restored.snapshot()), 100)
+        self.assertEqual(len(visible), 50)
+        # A retry must still fit at the manifest's byte limit.
+        limit = mock.patch.object(downloads, 'MANIFEST_LIMIT', restored.manifest.stat().st_size)
+        limit.start()
+        self.addCleanup(limit.stop)
+        with self.assertRaises(ValueError):
+            restored.begin('too-large')
+        key = visible.pop()
+        with restored.copy_lock:
+            restored.retry(key)
+            self.assertEqual(len(restored.snapshot()), 100)
+            self.assertEqual([r['id'] for r in restored.snapshot() if r['state'] == 'saving'], [key])
+        with restored.state_changed:
+            self.assertTrue(restored.state_changed.wait_for(
+                lambda: restored.snapshot()[0]['id'] == key and restored.snapshot()[0]['state'] == 'saved',
+                timeout=5))
+        self.assertEqual({r['id'] for r in restored.snapshot() if r['retryable']}, failed - {key})
 
     def test_invalid_names_and_symlinks_never_copy_arbitrary_files(self):
         for name in ['', '..', '../secret', 'a/b', 'a\\b', 'a\x00b', 'a\nb']:
