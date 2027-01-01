@@ -334,9 +334,26 @@ class DesktopDownloadsDirectoryTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 manager.resolve_open(str(target))
             self.assertEqual(manager.snapshot(), [])
+
+            # The workbench completes a failed claim when it gets a JSON error.
+            # A transport error would strand the portal request until timeout.
+            files = load('desktop_files', 'desktop-files.py')
+            replies = []
+            broker = files.Broker(root / 'uploads', lambda request, paths: replies.append(paths), manager)
+            key = broker.open_path(str(target), 'reveal', handle='/request/blocked')['id']
+            error = broker.claim_open(key)['error']
+            self.assertTrue(error)
+            self.assertNotIn(str(root), error)
+            broker.complete_open(key, error)
+            self.assertEqual(replies, [None])
+            self.assertFalse(broker.requests)
+
             blocker.rmdir()
-            result = manager.resolve_open(str(target))
+            key = broker.open_path(str(target), 'reveal', handle='/request/restored')['id']
+            result = broker.claim_open(key)
             self.assertEqual(Path(result['path']).read_bytes(), b'complete file')
+            broker.complete_open(key)
+            self.assertEqual(replies, [None, []])
 
     def test_uncommitted_failure_does_not_prune_saved_downloads(self):
         with tempfile.TemporaryDirectory() as tmp:

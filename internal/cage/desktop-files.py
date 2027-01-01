@@ -135,6 +135,9 @@ class Broker:
                     resolved = {'path': self.downloads.host_visible_path(path)}
             except ValueError as error:
                 return {'error': str(error)}
+            except OSError:
+                # A claimed request needs open-complete even if registration failed.
+                return {'error': '无法保存下载记录，请检查客机可用空间'}
         reply = {'id': key, 'path': resolved['path'], 'action': action}
         if resolved.get('download_id'):
             reply['download_id'] = resolved['download_id']
