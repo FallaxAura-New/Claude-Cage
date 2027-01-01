@@ -981,3 +981,48 @@ test("build-app.sh --install stops before building when ~/Applications is not wr
   assert.match(res.stderr, /CAGE_BUILD_OUTPUT="\/Applications\/Cage\.app" bash scripts\/build-app\.sh/);
   assert.equal(calls, "");
 });
+
+test("Mac re-signing accepts only the bundled Claude launcher link", {
+  skip: process.platform !== "darwin" && "the re-signing preflight uses macOS PlistBuddy",
+}, async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "resign-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = path.join(root, "Input.app");
+  const resources = path.join(app, "Contents", "Resources");
+  const launcher = path.join(resources, "cage-claude");
+  const backend = path.join(resources, "cage");
+  await mkdir(resources, { recursive: true });
+  await mkdir(path.join(root, "scripts"));
+  await copyFile(path.join(repoRoot, "scripts", "resign-macos-app.sh"), path.join(root, "scripts", "resign-macos-app.sh"));
+  await writeFile(path.join(root, "VERSION"), "1.0.0");
+  await writeFile(path.join(app, "Contents", "Info.plist"), `<plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>io.github.lee-xeo.claude-cage</string>
+    <key>CFBundleExecutable</key><string>Cage</string>
+    <key>CageVersion</key><string>1.0.0</string>
+  </dict></plist>`);
+  // Isolate the link check. Stop before copying or signing the test bundle.
+  await writeFile(path.join(root, "codesign"), '#!/bin/sh\ntest "$1" = --verify\n', { mode: 0o755 });
+  await writeFile(path.join(root, "ditto"), "#!/bin/sh\nexit 79\n", { mode: 0o755 });
+  const check = () => spawnSync(bashPath, ["scripts/resign-macos-app.sh", app], {
+    cwd: root, encoding: "utf8", env: {
+      PATH: root + ":/usr/bin:/bin", CAGE_NOTARY_PROFILE: "test",
+      CAGE_SIGNING_IDENTITY: "Developer ID Application: Test (ABCDEFGHIJ)",
+    },
+  });
+  await writeFile(backend, "fixture", { mode: 0o755 });
+  assert.equal(check().status, 79);
+  await symlink("cage", launcher);
+  assert.equal(check().status, 79);
+  for (const target of [backend, "../cage", "cage\n"]) {
+    await rm(launcher);
+    await symlink(target, launcher);
+    assert.match(check().stderr, /symbolic links/, JSON.stringify(target));
+  }
+  await rm(launcher);
+  await symlink("cage", launcher);
+  await symlink("cage", path.join(resources, "other"));
+  assert.match(check().stderr, /symbolic links/);
+  await rm(path.join(resources, "other"));
+  await rm(backend);
+  assert.match(check().stderr, /symbolic links/);
+});
