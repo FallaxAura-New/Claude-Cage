@@ -9,19 +9,21 @@ export function EnvironmentVersions({ status, onConfirm }) {
   const tr = useTranslation();
   const [data, setData] = useState(null), [desktop, setDesktop] = useState(null), [error, setError] = useState(""), [loading, setLoading] = useState(false), [starting, setStarting] = useState(false);
   const readRevision = useRef(0);
-  const readDesktop = () => status.vm_running ? api("/claude-desktop").catch(() => null) : Promise.resolve(null);
+  const readDesktop = async (revision) => {
+    const latest = status.vm_running ? await api("/claude-desktop").catch(() => null) : null;
+    if (revision === readRevision.current) setDesktop(latest?.installed ? latest : null);
+  };
   const refresh = async () => {
     const revision = ++readRevision.current;
-    const current = () => revision === readRevision.current;
     setLoading(true);
-    try {
-      const [versions, desktopState] = await Promise.all([api("/environment/versions"), readDesktop()]);
-      if (!current()) return;
-      setData(versions);
-      setDesktop(desktopState?.installed ? desktopState : null);
+    // Desktop can be running even if the independent version probe fails.
+    const [versions] = await Promise.allSettled([api("/environment/versions"), readDesktop(revision)]);
+    if (revision !== readRevision.current) return;
+    if (versions.status === "fulfilled") {
+      setData(versions.value);
       setError("");
-    } catch (e) { if (current()) setError(e.message); }
-    finally { if (current()) setLoading(false); }
+    } else setError(versions.reason.message);
+    setLoading(false);
   };
   useEffect(() => {
     void refresh();
@@ -40,6 +42,7 @@ export function EnvironmentVersions({ status, onConfirm }) {
     finally { setStarting(false); }
   };
   const updateDesktop = async () => {
+    const revision = readRevision.current;
     const wasRunning = Boolean(desktop?.any_running ?? desktop?.running);
     if (wasRunning && !(await onConfirm(CLAUDE_DESKTOP_UPDATE_CONFIRM))) return;
     setStarting(true); setError("");
@@ -53,8 +56,7 @@ export function EnvironmentVersions({ status, onConfirm }) {
       await refresh();
     } catch (e) {
       setError(e.message);
-      const latest = await readDesktop();
-      setDesktop(latest?.installed ? latest : null);
+      if (revision === readRevision.current) await readDesktop(revision);
     } finally {
       setStarting(false);
     }
@@ -80,7 +82,7 @@ export function EnvironmentVersions({ status, onConfirm }) {
         <button disabled={loading || busy} aria-busy={loading} onClick={refresh}><RefreshCw size={14} className={loading ? "spin" : undefined} aria-hidden="true" />{tr("刷新版本")}</button>
         {data?.components?.update_required && <button className="primary" disabled={busy || !status.vm_running} onClick={() => update(false)}>{tr("更新环境组件")}</button>}
         <button disabled={busy || !data?.tools_update_allowed} onClick={() => update(true)}>{tr("更新环境工具")}</button>
-        {desktop?.installed && <button disabled={busy || !status.vm_running} onClick={updateDesktop}>{tr("更新 Claude Desktop")}</button>}
+        {desktop?.installed && <button disabled={loading || busy || !status.vm_running} onClick={updateDesktop}>{tr("更新 Claude Desktop")}</button>}
       </div>
       <p className="field-help">{tr("组件更新保留虚拟磁盘与终端。工具更新需先启动环境并同步组件，依赖通过已选代理下载；无需放行业务网络，也不会自动恢复已暂停的外网。")}</p>
     </section>

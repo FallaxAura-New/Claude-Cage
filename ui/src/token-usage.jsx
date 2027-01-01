@@ -136,19 +136,13 @@ export function TokenUsagePanel({ onConfirm }) {
     setHoveredDate(date);
   }, []);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  const load = useCallback(async function submit(body) {
-    if (pending.current) {
-      if (!body) return;
-      await pending.current;
-      if (!mounted.current) return;
-      return submit(body);
-    }
-    let release;
-    pending.current = new Promise(resolve => { release = resolve; });
+  const load = useCallback(async (body) => {
+    if (pending.current) return;
     const request = ++generation.current;
     setBusy(true);
     try {
-      const value = await api("/token-usage",body);
+      pending.current = api("/token-usage",body);
+      const value = await pending.current;
       if (mounted.current && generation.current === request) {
         setData(value);
         // A cleared or refreshed snapshot can remove filter options. Do not
@@ -165,7 +159,7 @@ export function TokenUsagePanel({ onConfirm }) {
     } catch (e) {
       if (body?.action==="price" || body?.action==="reset-price") throw e;
       if (mounted.current && generation.current===request) { mutationError.current=Boolean(body); setError(e.message); } }
-    finally { pending.current=null; release(); if (mounted.current && generation.current===request) setBusy(false); }
+    finally { pending.current=null; if (mounted.current && generation.current===request) setBusy(false); }
   },[]);
   useEffect(() => {
     mounted.current=true;
@@ -247,7 +241,11 @@ export function TokenUsagePanel({ onConfirm }) {
     if (next && next.date<=today) document.getElementById("token-day-"+next.date)?.focus();
   };
   const clear=async()=>{
-    if (await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true})) await load({action:"clear"});
+    const confirmed = await onConfirm({title:tr("清除本地用量统计？"),body:tr("清除已保存的 Token 计数，并从现在起重新统计。Claude Code 原始会话、登录和项目保留。"),confirm:tr("清除统计"),danger:true});
+    if (!confirmed || !mounted.current) return;
+    // A poll may have started behind the dialog. load handles its error.
+    if (pending.current) await pending.current.catch(() => {});
+    if (mounted.current) await load({action:"clear"});
   };
   return <section className="token-usage" aria-label={tr("Claude 本地用量")}>
     {!data && error && <p className="token-error" role="alert">{tr(error)}<button disabled={busy} onClick={()=>load(undefined)}>{tr("重试")}</button></p>}

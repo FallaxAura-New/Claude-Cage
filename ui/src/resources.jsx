@@ -13,7 +13,8 @@ const allocationFrom = (data) => ({
   disk_gib: data.disk_gib,
 });
 const allocationFields = ["memory_gib", "cpus", "disk_gib"];
-const sameAllocation = (a,b) => Boolean(a && b && a.automatic === b.automatic && (a.automatic || allocationFields.every(key => a[key] === b[key])));
+const sameAllocation = (a, b) => a.automatic === b.automatic &&
+  (a.automatic || allocationFields.every(key => a[key] === b[key]));
 
 export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onSavingChange }) {
   const tr = useTranslation();
@@ -24,35 +25,42 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onS
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState(false);
-  const savedRevision = React.useRef(0);
+  const readRevision = React.useRef(0);
   const previousAllocation = React.useRef(null);
-  useEffect(() => {
-    if (data && data.runtime !== "container") {
-      const previous = previousAllocation.current;
-      const next = allocationFrom(data);
-      previousAllocation.current = next;
-      setDraft(current => {
-        if (!current || !previous || sameAllocation(current, previous)) return next;
-        if (current.automatic) return current;
-        return { ...current, ...Object.fromEntries(allocationFields.map(key => [key, current[key] === previous[key] ? next[key] : current[key]])) };
-      });
-    }
-  }, [data]);
+  const receive = (next) => {
+    const previous = previousAllocation.current;
+    previousAllocation.current = next;
+    setData(next);
+    setReadError("");
+    setDraft(current => {
+      if (next.runtime === "container") return null;
+      if (!current || !previous || sameAllocation(current, previous)) return allocationFrom(next);
+      if (current.automatic) return current; // Explicit reset, not yet saved.
+      const merged = { ...current };
+      for (const key of allocationFields) {
+        if (current[key] === previous[key]) merged[key] = next[key];
+      }
+      return merged;
+    });
+  };
   const save = async (event) => {
     event.preventDefault();
     onSavingChange(true);
     setSaved(false);
     try {
       await api("/environment/resources", { allocation: draft });
-      // A poll already in flight may still return the pre-save allocation.
-      savedRevision.current++;
+      // Ignore pre-save polls. A later poll may beat this readback and
+      // already include another client's changes to the saved allocation.
+      const revision = ++readRevision.current;
+      previousAllocation.current = draft;
+      setDraft(draft);
       setError("");
-      let next;
-      try { next = await api("/environment/resources"); }
-      catch (e) { setReadError(e.message); return; }
-      setReadError("");
-      setData(next);
-      setDraft(allocationFrom(next));
+      try {
+        const next = await api("/environment/resources");
+        if (readRevision.current === revision) receive(next);
+      } catch (e) {
+        if (readRevision.current === revision) { setReadError(e.message); return; }
+      }
       setSaved(true);
     } catch (e) { setError(e.message); }
     finally { onSavingChange(false); }
@@ -62,11 +70,11 @@ export function ResourceSettings({ status, onConfirm, onDirtyChange, saving, onS
     let live = true;
     let timer;
     const refresh = async () => {
-      const revision = savedRevision.current;
-      const current = () => live && savedRevision.current === revision;
+      const revision = readRevision.current;
+      const current = () => live && readRevision.current === revision;
       try {
         const next = await api("/environment/resources");
-        if (current()) { setData(next); setReadError(""); }
+        if (current()) { ++readRevision.current; receive(next); }
       } catch (e) { if (current()) setReadError(e.message); }
       if (live) timer = setTimeout(refresh, 4000);
     };
