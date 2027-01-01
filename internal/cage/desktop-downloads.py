@@ -1,4 +1,5 @@
 """SaveFile destinations and completed Desktop exports (runs as cage, never root)."""
+from contextlib import suppress
 import ctypes as C
 from datetime import datetime, timezone
 import errno
@@ -139,14 +140,22 @@ class Downloads:
             if self.manifest.stat().st_size > 1024 * 1024:
                 raise ValueError('下载记录过大')
             records = json.loads(self.manifest.read_text())
+            pending = {}
             for item in records[-100:]:
                 if (not re.fullmatch(r'[a-f0-9-]{36}', item['id']) or not valid_name(item['name'])
                         or not valid_name(item['sourceName'])):
                     continue
                 if item['state'] in ('downloading', 'saving'):
                     item.update(state='failed', error='下载或保存被中断；已完整写入的文件可重试保存。')
-                item['retryable'] = bool(item.get('complete') and self.source(item).is_file()
-                                         and item['state'] == 'failed')
+                item['retryable'] = self._recoverable(item)
+                # Older versions registered a new failure on every reveal.
+                path = item.get('sourcePath')
+                if path and (item['retryable'] or item['state'] == 'saved'):
+                    previous = pending.pop(path, None)
+                    if previous and previous.get('sourceStat') == item.get('sourceStat'):
+                        del self.records[previous['id']]
+                    if item['retryable']:
+                        pending[path] = item
                 self.records[item['id']] = item
         except (OSError, ValueError, TypeError, KeyError):
             self.records = {}
@@ -167,16 +176,33 @@ class Downloads:
             return Path(item['sourcePath'])
         return self.directory / item['id'] / item['sourceName']
 
+    def _recoverable(self, item):
+        if item['state'] != 'failed' or not item.get('complete'):
+            return False
+        try:
+            info = self.source(item).lstat()
+        except OSError as error:
+            # A transient lookup failure does not mean the file is gone.
+            return error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+        return stat.S_ISREG(info.st_mode) and (
+            not item.get('sourcePath') or item.get('sourceStat') == _stat_fingerprint(info))
+
     def persist(self):
         finished = [key for key, item in self.records.items() if item['state'] in ('saved', 'failed', 'canceled')]
         prune = set(finished[:-50])
         temporary = self.manifest.with_suffix('.tmp')
-        with temporary.open('w') as output:
-            os.chmod(temporary, 0o600)
-            json.dump([item for key, item in self.records.items() if key not in prune], output, ensure_ascii=False)
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(self.manifest)
+        output = temporary.open('w')
+        try:
+            with output:
+                os.chmod(temporary, 0o600)
+                json.dump([item for key, item in self.records.items() if key not in prune], output, ensure_ascii=False)
+                output.flush()
+                os.fsync(output.fileno())
+            temporary.replace(self.manifest)
+        except OSError:
+            with suppress(OSError):
+                temporary.unlink()
+            raise
         # Do not drop earlier records in memory until the new history is durable.
         for key in prune:
             del self.records[key]
@@ -252,7 +278,7 @@ class Downloads:
                 continue
             if item.get('sourceStat') != fingerprint:
                 continue
-            if item['state'] in ('downloading', 'saving', 'saved'):
+            if item['state'] in ('downloading', 'saving', 'saved', 'failed'):
                 return item
         return None
 
@@ -272,11 +298,14 @@ class Downloads:
             with self.lock:
                 existing = self._match_user_record_locked(path, fingerprint)
                 if existing is not None:
+                    if existing['state'] == 'failed' and not auto_prompt:
+                        self.retry(existing['id'], auto_prompt=False)
                     self._wait_for_item(existing)
                     if existing['state'] == 'saved':
                         return existing
-                    if existing['state'] in ('downloading', 'saving'):
-                        raise ValueError('文件尚未保存完成，请稍后重试')
+                    if existing['state'] == 'failed':
+                        raise ValueError(existing['error'])
+                    raise ValueError('文件尚未保存完成，请稍后重试')
                 if sum(item['state'] in ('downloading', 'saving') for item in self.records.values()) >= 50:
                     raise ValueError('同时下载的文件过多，请等待下载完成')
                 key = str(uuid.uuid4())
@@ -487,6 +516,8 @@ class Downloads:
                 self._register(item)
             except Exception:
                 os.close(fd)
+                with suppress(OSError):
+                    folder.rmdir()  # The portal never received this URI.
                 raise
             threading.Thread(target=self.watch, args=(item, fd), daemon=True).start()
             return str(self.source(item))
@@ -538,15 +569,15 @@ class Downloads:
 
     def failed(self, item, error):
         with self.lock:
-            item.update(state='failed', error=str(error)[:300],
-                        retryable=bool(item['complete'] and self.source(item).is_file()))
+            item.update(state='failed', error=str(error)[:300])
+            item['retryable'] = self._recoverable(item)
             try:
                 self.persist()
             except OSError:
                 item['error'] = '无法保存下载记录，请检查客机可用空间'
                 self.state_changed.notify_all()
 
-    def save(self, item):
+    def save(self, item, auto_prompt=True):
         try:
             with self.copy_lock:
                 if item.get('sourcePath'):
@@ -569,15 +600,19 @@ class Downloads:
                 item.update(state='saved', path=result['path'], name=result['name'],
                             receivedBytes=result['bytes'], totalBytes=result['bytes'], retryable=False)
                 item.pop('error', None)
+                if not auto_prompt:
+                    item['autoPrompt'] = False
                 self.persist()
             # Retain the private source: applications may reuse a SaveFile URI.
         except Exception as error:
             self.failed(item, error)
 
-    def retry(self, key):
+    def retry(self, key, *, auto_prompt=True):
         with self.lock:
             item = self.records.get(key)
-            if not item or item['state'] != 'failed' or not item['retryable']:
+            if not item or not self._recoverable(item):
+                if item and item['state'] == 'failed':
+                    item['retryable'] = False
                 raise ValueError('完整下载源文件不可用，请重新下载')
             item.update(state='saving', retryable=False)
             try:
@@ -587,7 +622,7 @@ class Downloads:
                 # if the manifest cannot temporarily be updated.
                 item.update(state='failed', retryable=True)
                 raise
-            threading.Thread(target=self.save, args=(item,), daemon=True).start()
+            threading.Thread(target=self.save, args=(item, auto_prompt), daemon=True).start()
         return {'ok': True}
 
 

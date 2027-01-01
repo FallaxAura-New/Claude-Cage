@@ -217,6 +217,81 @@ class DesktopDownloadsTests(unittest.TestCase):
         self.assertEqual(saved['state'], 'saved')
         self.assertEqual(Path(saved['path']).read_bytes(), b'complete file')
 
+    def test_failed_reveals_reuse_the_same_source_and_keep_manual_saves_quiet(self):
+        home = self.root / 'home'
+        home.mkdir()
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace),
+                                      mock.Mock(side_effect=OSError('workspace full')),
+                                      home_dir=home, watch_user_downloads=True)
+        self.addCleanup(manager.close)
+        path = home / 'Downloads' / 'report.txt'
+        staged = self.root / 'staged'
+        staged.write_bytes(b'complete')
+        staged.rename(path)
+        with manager.state_changed:
+            self.assertTrue(manager.state_changed.wait_for(
+                lambda: manager.snapshot() and manager.snapshot()[0]['state'] == 'failed', timeout=5))
+        failed, = manager.snapshot()
+        self.assertTrue(failed['retryable'])
+        self.assertNotIn('autoPrompt', failed)
+
+        # A repeated watcher event is not permission to publish another copy.
+        manager._publish_user_file_quietly(path)
+        self.assertEqual(manager.copier.call_count, 1)
+        with self.assertRaisesRegex(ValueError, 'workspace full'):
+            manager.resolve_open(str(path))
+        self.assertEqual(manager.copier.call_count, 2)
+        self.assertEqual(manager.snapshot(), [failed])
+
+        manager.copier = copy.copy_to_workspace
+        blocker = manager.manifest.with_suffix('.tmp')
+        blocker.mkdir()
+        with self.assertRaises(OSError):
+            manager.resolve_open(str(path))
+        self.assertEqual(manager.snapshot(), [failed])
+        blocker.rmdir()
+        result = manager.resolve_open(str(path))
+        saved, = manager.snapshot()
+        self.assertEqual(result['download_id'], failed['id'])
+        self.assertIs(saved['autoPrompt'], False)
+        self.assertEqual(Path(result['path']).read_bytes(), b'complete')
+        self.assertEqual(list((self.workspace / 'Downloads').iterdir()), [Path(result['path'])])
+
+    def test_changed_or_linked_user_sources_cannot_be_retried_after_restart(self):
+        home = self.root / 'home'
+        home.mkdir()
+        path = home / 'report.txt'
+        manager = downloads.Downloads(self.manager.directory, str(self.workspace),
+                                      mock.Mock(side_effect=OSError('workspace full')), home_dir=home)
+        for version in (b'v1', b'v2 longer'):
+            path.write_bytes(version)
+            with self.assertRaises(ValueError):
+                manager.resolve_open(str(path))
+        # Older versions could save several failures for the same bytes.
+        records = json.loads(manager.manifest.read_text())
+        records.append({**records[-1], 'id': '11111111-1111-4111-8111-111111111111'})
+        manager.manifest.write_text(json.dumps(records))
+        restored = downloads.Downloads(manager.directory, str(self.workspace), copy.copy_to_workspace, home_dir=home)
+        self.assertEqual([item['retryable'] for item in restored.snapshot()], [True, False])
+        with self.assertRaises(ValueError):
+            restored.retry(records[0]['id'])
+        path.rename(home / 'original')
+        path.symlink_to(home / 'original')
+        with self.assertRaises(ValueError):
+            restored.retry(records[-1]['id'])
+        self.assertFalse(any(item['retryable'] for item in restored.snapshot()))
+        self.assertFalse((self.workspace / 'Downloads').exists())
+
+    def test_failed_manifest_replace_does_not_leave_an_unissued_save_folder(self):
+        with mock.patch.object(Path, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.manager.begin('blocked')
+        self.assertEqual(list(self.manager.directory.iterdir()), [])
+        self.assertEqual(self.manager.snapshot(), [])
+        target = Path(self.manager.begin('allowed'))
+        target.write_bytes(b'works')
+        self.assertEqual(self.wait()['state'], 'saved')
+
     def test_invalid_names_and_symlinks_never_copy_arbitrary_files(self):
         for name in ['', '..', '../secret', 'a/b', 'a\\b', 'a\x00b', 'a\nb']:
             with self.assertRaises(ValueError): self.manager.begin(name)
