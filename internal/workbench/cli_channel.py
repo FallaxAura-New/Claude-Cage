@@ -516,7 +516,7 @@ def read_message_image(config, session_id, reference, offset, length):
         return {}
 
 
-def transcript(path, *, origin="t"):
+def transcript(path, *, origin="t", prompt_offsets=None):
     turns, seen, workspace, custom_title, auto_title = [], set(), "", "", ""
     if not path or not path.is_file() or path.is_symlink():
         return turns, workspace, "", seen, False, None
@@ -554,8 +554,7 @@ def transcript(path, *, origin="t"):
                 update_tools(turn, row.get("type"), message.get("content"))
             text, images = message_content(message)
             if images:
-                # The binary reader preserves CRLF. Seek only for rows with
-                # images so text-only transcripts need no per-line syscall.
+                # The binary reader preserves CRLF for byte offsets.
                 position = stream.tell() - len(line.encode("utf-8"))
                 images = [image_reference(origin, position, i, data) for i, data in images]
             if not text and not images:
@@ -572,9 +571,14 @@ def transcript(path, *, origin="t"):
                 turn = {"id": key, "prompt": clip_text(text, PROMPT_LIMIT), "prompt_truncated": len(text.encode()) > PROMPT_LIMIT, "text": "", "status": "completed"}
                 if images:
                     turn["prompt_images"] = images
+                if prompt_offsets is not None:
+                    # A partial row begun before resume can finish afterwards.
+                    prompt_offsets[key] = position if images else stream.tell() - len(line.encode("utf-8"))
                 turns.append(turn)
                 if len(turns) > 256:
-                    turns.pop(0)
+                    oldest = turns.pop(0)
+                    if prompt_offsets is not None:
+                        prompt_offsets.pop(oldest["id"], None)
                     shortened = True
             elif row.get("type") == "assistant" and turn is not None:
                 if images:
@@ -619,7 +623,9 @@ def observed_status(config, session_id, status):
 def view(config, session_id, path=None):
     connection, state = connection_for(session_id, config)
     path = path or session_transcript(config, session_id)
-    turns, workspace, title, received, shortened, turn = transcript(path)
+    offsets = {}
+    track_offsets = any("resume_offset" in sent for sent in state.get("sent", []))
+    turns, workspace, title, received, shortened, turn = transcript(path, prompt_offsets=offsets if track_offsets else None)
     native_history = bool(turns)
     # The target creates a JSONL header before writing the resumed history.
     # Keep showing the frozen source until that first target turn is readable.
@@ -654,14 +660,16 @@ def view(config, session_id, path=None):
             interrupted = sent.get("interrupted") or managed_status == "exited"
             entry = {"id": sent["id"], "prompt": sent["text"], "text": "",
                      "status": "interrupted" if interrupted else "queued"}
-            # Receipts retain send order after delivery removes a newer request
-            # from sent. Insert before that request without changing the live turn.
+            # Desktop prompts have no channel receipt. A prompt written after
+            # resume or a later receipt puts this interruption before it.
             position = len(turns)
-            if interrupted and turns and sent["id"] in state.get("requests", {}):
+            if interrupted and turns:
                 if order is None:
-                    order = {key: i for i, key in enumerate(state["requests"])}
+                    order = {key: i for i, key in enumerate(state.get("requests", {}))}
+                rank, boundary = order.get(sent["id"]), sent.get("resume_offset")
                 position = next((i for i, item in enumerate(turns)
-                                 if order.get(item["id"], -1) > order[sent["id"]]), position)
+                                 if (boundary is not None and offsets.get(item["id"], -1) >= boundary)
+                                 or (rank is not None and order.get(item["id"], -1) > rank)), position)
             if position == len(turns):
                 turn = None if interrupted else entry
             turns.insert(position, entry)
@@ -1563,8 +1571,16 @@ def launch(request):
             state["requests"] = {**transfer.get("requests", {}), **state["requests"]}
         state["handoff_permission_mode"] = transfer.get("permission_mode") or previous.get("handoff_permission_mode", "")
         receipt.unlink(missing_ok=True)
-        for sent in state.get("sent", []):
-            sent["interrupted"] = True
+        if state["sent"]:
+            # Preserve each interruption's original boundary across later resumes.
+            offset = None
+            with contextlib.suppress(OSError):
+                path = session_transcript(config_directory("default"), session_id)
+                offset = path.stat().st_size if path else 0
+            for sent in state["sent"]:
+                sent["interrupted"] = True
+                if offset is not None:
+                    sent.setdefault("resume_offset", offset)
         try:
             policy = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "ClaudeCode/managed-settings.json" if os.name == "nt" else Path("/Library/Application Support/ClaudeCode/managed-settings.json") if sys.platform == "darwin" else Path("/etc/claude-code/managed-settings.json")
             managed = read_json(policy, {})

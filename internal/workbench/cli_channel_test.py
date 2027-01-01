@@ -132,6 +132,35 @@ class ChannelTests(unittest.TestCase):
                              [("first", "completed", ""), ("A", "interrupted", ""), ("B", "running", "live")])
             self.assertEqual(turns[-1]["approval"]["id"], "approval")
 
+    def test_desktop_prompt_after_resume_keeps_its_live_reply_and_approval(self):
+        config = self.home / ".claude"
+        old, connection = str(uuid.uuid4()), str(uuid.uuid4())
+        path = self.history(self.session, self.project, [{"type": "user", "message": {"content": "first"}}])
+        partial = json.dumps({"type": "user", "uuid": str(uuid.uuid4()), "message": {"content": "earlier"}})
+        with path.open("a") as out:
+            out.write(partial[:-1])
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), closed=True, requests={old: "a"},
+                         sent=[{"id": old, "text": "lost"}])
+        with patch.object(channel, "migrate_cage_policy"), patch.object(channel, "active_session", return_value=False), \
+                patch.object(channel.os, "execvpe"):
+            channel.launch({"id": connection, "resume": self.session, "prefix": ["claude"]})
+        with channel.state_file(connection) as state:
+            state.update(busy=True, display={"text": "live"}, approvals=[{"id": "approval"}])
+        # Finishing a row that began before resume is not a new question.
+        with path.open("a") as out:
+            out.write(partial[-1:] + "\n")
+        turns = channel.view(config, self.session)["turns"]
+        self.assertEqual([(t["prompt"], t["status"], t["text"]) for t in turns],
+                         [("first", "completed", ""), ("earlier", "completed", ""), ("lost", "interrupted", "")])
+        with path.open("a") as out:
+            out.write(json.dumps({"type": "user", "uuid": str(uuid.uuid4()), "message": {"content": "desktop"}}))
+        for _ in range(2):
+            turns = channel.view(config, self.session)["turns"]
+            self.assertEqual([t["prompt"] for t in turns], ["first", "earlier", "lost", "desktop"])
+            self.assertEqual((turns[-1]["status"], turns[-1]["text"], turns[-1]["approval"]["id"]),
+                             ("running", "live", "approval"))
+
     def test_truncation_stays_set_across_later_reply_and_display_deltas(self):
         config = self.home / '.claude'
         self.history(self.session,self.project,[
