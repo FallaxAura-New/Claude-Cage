@@ -141,7 +141,10 @@ func (p Plan) RemainingBytes(cache string) int64 {
 	return p.Bytes
 }
 
-const sourceRecord = "host-system-source.json"
+const (
+	sourceRecord    = "host-system-source.json"
+	choiceFileLimit = 32 << 10
+)
 
 // ChoiceFiles names, in guest-media, the files of an environment's durable
 // image choice; the source record, which identifies the system, comes last.
@@ -174,12 +177,11 @@ func Load(cache string) (Plan, error) {
 		return plan, err
 	}
 	defer file.Close()
-	const limit = 32 << 10
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	data, err := io.ReadAll(io.LimitReader(file, choiceFileLimit+1))
 	if err != nil {
 		return plan, err
 	}
-	if len(data) > limit {
+	if len(data) > choiceFileLimit {
 		return plan, errors.New("系统镜像来源记录过大")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
