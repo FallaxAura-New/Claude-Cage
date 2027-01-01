@@ -125,6 +125,11 @@ try {
   await preferences();
   const toggle = page.getByRole("switch", { name: /本机启动的 Claude 正常退出后关闭标签/ });
   const save = page.getByRole("button", { name: "保存设置", exact: true });
+  const disconnect = page.getByRole("switch", { name: /本机终端断开时/ });
+  const limit = page.getByRole("spinbutton", { name: "最大同时运行终端数" });
+  // A host predating both settings rejects unknown fields on every save.
+  assert.equal(await disconnect.count(), 0);
+  assert.equal(await limit.count(), 0);
   assert.equal(await toggle.isChecked(), false);
   await toggle.click();
   await save.waitFor();
@@ -134,10 +139,57 @@ try {
   await save.click();
   await save.waitFor({ state: "hidden" });
   assert.equal(state.saves.at(-1)?.auto_dismiss_host_terminals, true);
+  assert.ok(!("max_terminals" in state.saves.at(-1)));
+  assert.ok(!("close_host_terminals_on_disconnect" in state.saves.at(-1)));
+  state.settings.max_terminals = 12;
   await page.waitForLoadState("networkidle");
   await page.reload();
   await preferences();
   assert.equal(await toggle.isChecked(), true);
+  assert.equal(await disconnect.isChecked(), false);
+  assert.equal(await limit.inputValue(), "12");
+  await disconnect.click();
+  await limit.fill("1");
+  const home = page.locator("#browser-home");
+  await home.fill("https://example.org/pending");
+  // Keep the page open and delay the refresh that normally follows a save.
+  const refresh = Promise.withResolvers();
+  await page.route("**/api/proxy", async route => { await refresh.promise; return route.fallback(); });
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  assert.equal(await limit.inputValue(), "1", "the saved limit must apply before the proxy responds");
+  refresh.resolve();
+  assert.equal(state.saves.at(-1)?.close_host_terminals_on_disconnect, true);
+  assert.equal(state.saves.at(-1)?.max_terminals, 1);
+
+  // A completed Agent job refreshes the open page. An unrelated save must
+  // leave both live terminal preferences alone, even if they change again.
+  Object.assign(state.settings, { max_terminals: 5, close_host_terminals_on_disconnect: false });
+  state.status.job = { id: "agent-settings", kind: "settings", running: false };
+  await page.waitForFunction(() => document.querySelector(".settings-number-input")?.value === "5");
+  assert.equal(await disconnect.isChecked(), false);
+  assert.equal(await save.count(), 0);
+  assert.equal(await home.inputValue(), "https://example.org/pending");
+  await limit.fill("65");
+  assert.equal(await save.isDisabled(), true);
+  const alert = page.locator(".settings-footer").getByRole("alert");
+  assert.equal(await limit.getAttribute("aria-describedby"), await alert.getAttribute("id"));
+  await page.getByRole("button", { name: "放弃修改", exact: true }).click();
+  assert.equal(await limit.inputValue(), "5");
+  await toggle.click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  assert.equal(state.saves.at(-1).auto_dismiss_host_terminals, false);
+  assert.ok(!("max_terminals" in state.saves.at(-1)));
+  assert.ok(!("close_host_terminals_on_disconnect" in state.saves.at(-1)));
+  state.settings.close_host_terminals_on_disconnect = true;
+  await page.reload();
+  await preferences();
+  await disconnect.click();
+  await save.click();
+  await save.waitFor({ state: "hidden" });
+  assert.equal(state.saves.at(-1).close_host_terminals_on_disconnect, false);
+  assert.ok(!("max_terminals" in state.saves.at(-1)));
   assert.deepEqual(errors, []);
   console.log("Terminal menu, confirmation, pending guard, cleanup and exit preference passed.");
 } finally {
