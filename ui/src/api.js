@@ -1,4 +1,5 @@
 import { reportDiagnostic } from "./diagnostics.mjs";
+import { changedClipboardFile } from "./shared-clipboard.mjs";
 import { httpErrorMessage, connectionErrorMessage, operationName, nativeFailureMessage, errorText, localizeFailure } from "./error-message.mjs";
 import { assertConnection, connectionHeaders, getClientContext, isProjectSharesPath } from "./client-context.mjs";
 import { installAgentNativeConsumer } from "./agent-native.js";
@@ -150,7 +151,8 @@ export async function native(action, extra = {}) {
     return result;
   }
   catch (error) {
-    reportDiagnostic("frontend", error);
+    const changed = action === "clipboardSyncRead" && changedClipboardFile(error);
+    reportDiagnostic("frontend", changed ? "Clipboard source file changed" : error);
     const original = error?.message || String(error);
     const message = nativeFailureMessage(action, original, translate);
     if (message === original) throw error;

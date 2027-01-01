@@ -37,6 +37,19 @@ function nativeRuntime(t, fetcher, bridge) {
 }
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status });
+test("changed clipboard filenames reach paste but stay out of diagnostics", async t => {
+  const events = [];
+  let reason = new Error("文件“测试样本.txt”已变化，请重新复制");
+  nativeRuntime(t, async (_, options) => {
+    events.push(JSON.parse(options.body).message);
+    return json({});
+  }, () => { throw reason; });
+  await assert.rejects(native("clipboardSyncRead"), error => error === reason);
+  assert.deepEqual(events, ["Clipboard source file changed"]);
+  reason = new Error("剪贴板读取失败");
+  await assert.rejects(native("clipboardSyncRead"), error => error === reason);
+  assert.equal(events[1], `Error: ${reason.message}\n${reason.stack}`);
+});
 test("aborted session opens preserve their cancellation reason and do not replay", async t => {
   const controller = new AbortController();
   const reason = new Error("打开会话超时");

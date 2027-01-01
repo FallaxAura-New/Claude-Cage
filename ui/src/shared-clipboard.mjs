@@ -1,5 +1,9 @@
 import { translate } from "./message-catalog.mjs";
 
+export function changedClipboardFile(error) {
+  return /^文件“([^/\\\x00-\x1f\x7f]{1,255})”已变化，请重新复制$/u.exec(error?.message || error)?.[1];
+}
+
 export async function copyGuestText({ request, sendCopy, valid }) {
   const before = await request({ phase: "prepare" });
   if (!valid() || typeof before.revision !== "number" || typeof before.session !== "string") throw new Error("复制窗口已变化，请重新选择文本。");
@@ -127,10 +131,10 @@ export function shareClipboard({ connect, native, onStatus, setActive, interval 
       if (disposed || socket !== currentSocket || session !== sessionGeneration) return;
       // A local edit only invalidates this paste. Background polls can
       // share its promise, so leave the error for the explicit caller.
-      const changed = readFiles && /^文件“([^/\\\x00-\x1f\x7f]{1,255})”已变化，请重新复制$/u.exec(error?.message || error);
+      const changed = readFiles && changedClipboardFile(error);
       if (changed) {
         undelivered = true;
-        return { fileError: translate("文件“{0}”已变化，请重新复制", changed[1]) };
+        return { fileError: translate("文件“{0}”已变化，请重新复制", changed) };
       }
       warn();
       setActive(false);
