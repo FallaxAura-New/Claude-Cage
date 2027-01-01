@@ -76,6 +76,7 @@ type maintenanceProxy struct {
 }
 
 type maintenanceOptions struct {
+	vmBooted          bool
 	installHTTPSHosts []string
 	allowedAPTAppID   string
 	unreviewedPlugin  string
@@ -401,7 +402,7 @@ func guestDisplayScale(profile string) (string, error) {
 
 // Read the workbench preference at service startup so CLI and desktop launches
 // use the same setting without modifying the network configuration.
-func StartGuestServices(ctx context.Context, configPath string, stdout, stderr io.Writer) error {
+func StartGuestServices(ctx context.Context, configPath string, vmBooted bool, stdout, stderr io.Writer) error {
 	scale, err := guestDisplayScale(filepath.Dir(configPath))
 	if err != nil {
 		return err
@@ -414,7 +415,7 @@ func StartGuestServices(ctx context.Context, configPath string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	return runMaintenanceScript(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{}, stdout, stderr)
+	return runMaintenanceScript(ctx, configPath, cfg, "CAGE_DISPLAY_SCALE="+scale+"\n"+themePrefix+cfg.StartScript(), maintenanceOptions{vmBooted: vmBooted}, stdout, stderr)
 }
 
 func RunMaintenanceScript(ctx context.Context, configPath, script string, stdout, stderr io.Writer) error {
@@ -485,7 +486,16 @@ func runMaintenanceScript(ctx context.Context, configPath string, cfg cage.Confi
 				command := "sudo systemd-run --quiet --pipe --wait --collect --unit=maintenance-operation --property=User=cage --property=RuntimeMaxSec=infinity --property=KillMode=control-group --setenv=HOME=/home/cage "
 				command = cfg.GuestProfile.Linux(command) + "--working-directory=" + shellescape.Quote(guestPath(s.environmentDir())) + " /bin/bash -se"
 				cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
-				cmd.Stdin = strings.NewReader(maintenanceScriptWithAPTScope(cage.DebianPrepareScript+"\n"+script, "", false, opts.allowedAPTAppID))
+				prepare := cage.DebianPrepareScript
+				if opts.vmBooted {
+					// Early mirror probes can leave SERVFAIL cached before the
+					// lease opens. Refresh once before probing the sources again.
+					prepare = `if command -v resolvectl >/dev/null 2>&1; then
+  sudo resolvectl flush-caches || echo 'Could not flush maintenance DNS cache' >&2
+fi
+` + prepare
+				}
+				cmd.Stdin = strings.NewReader(maintenanceScriptWithAPTScope(prepare+"\n"+script, "", false, opts.allowedAPTAppID))
 				var output failureOutput
 				cmd.Stdout = output.writer(stdout)
 				cmd.Stderr = output.writer(safeStderr)

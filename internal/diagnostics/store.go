@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
@@ -278,7 +279,11 @@ func (s *Store) appendEvents(events []Event) error {
 		// Redact before bounding; partial secrets must not reach disk.
 		event.Message = Redact(event.Message)
 		if len(event.Message) > MaxMessage {
-			event.Message = event.Message[:MaxMessage] + " [truncated]"
+			end := MaxMessage
+			for end > 0 && !utf8.RuneStart(event.Message[end]) {
+				end--
+			}
+			event.Message = event.Message[:end] + " [truncated]"
 		}
 		event.Source = Redact(event.Source)
 		if len(event.Source) > 64 {

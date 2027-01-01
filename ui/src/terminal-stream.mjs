@@ -84,6 +84,7 @@ export function openTerminalStream({
     const item = backlog[drain],
       owner = link;
     if (item.restore) {
+      if (cursor) cursor.pendingRestore = null;
       historyMayContinue = liveC1Lead = false;
       item.done = true;
       writing = true;
@@ -198,12 +199,19 @@ export function openTerminalStream({
           current.remaining = state.end - state.start;
           current.received = state.start;
           current.end = state.end;
-          if (state.reset || (seen && !cursor))
-            backlog.push({ restore: "reset" });
-          else if (state.gap) backlog.push({ restore: "gap" });
+          // The cursor may advance while a previous write still occupies
+          // xterm. Keep the restoration with that cursor until it starts.
+          let pendingRestore =
+            cursor?.generation === state.generation
+              ? cursor.pendingRestore
+              : null;
+          if (state.reset || (seen && !cursor)) pendingRestore = "reset";
+          else if (state.gap && !pendingRestore) pendingRestore = "gap";
+          if (pendingRestore) backlog.push({ restore: pendingRestore });
           seen = true;
           cursor = {
             position: state.start,
+            pendingRestore,
             generation: state.generation,
             lease: state.lease || "",
           };

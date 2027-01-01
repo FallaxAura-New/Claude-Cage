@@ -78,10 +78,20 @@ try {
   }
   assert.equal(await target.isDisabled(), true);
   assert.equal(writes.length, 3);
+  state.status.job = { ...state.status.job, running: false, canceled: true, error: "", message: "已取消" };
+  await page.waitForFunction(() => !document.querySelector('.environment-storage input').disabled);
+  assert.equal(await target.inputValue(), migrated, "Canceled migration must preserve the entered path");
+  await panel.getByRole("alert").filter({ hasText: "已取消" }).waitFor();
+  assert.equal(await panel.getByText(destination, { exact: true }).count(), 1);
+  await panel.getByRole("button", { name: "迁移到此位置" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "迁移环境" }).click();
+  await progress.waitFor();
+  assert.equal(writes.length, 4);
   location = { ...location, directory: writes.at(-1).directory, backup: location.directory };
   state.status.job = { ...state.status.job, running: false };
   await panel.getByText(migrated, { exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector('.environment-storage input').disabled);
+  assert.equal(await target.inputValue(), "", "Successful migration clears the entered path");
   assert.equal(await progress.count(), 0);
   assert.equal(writes.at(-1).migrate, true);
   assert.equal(writes.at(-1).previous, destination);

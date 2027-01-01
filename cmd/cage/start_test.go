@@ -23,13 +23,19 @@ func TestVMStartDispatch(t *testing.T) {
 			var output bytes.Buffer
 			stdio := cli.IO{Stdin: strings.NewReader(""), Stdout: &output, Stderr: &output}
 			var events []string
-			code := startEnvironment(args, stdio, func(got []string, streams cli.IO) int {
+			code := startEnvironment(args, stdio, func(got []string, streams cli.IO) (int, bool) {
 				if streams != stdio || !slices.Equal(got, args) {
 					t.Fatalf("unexpected VM boot invocation: %q", got)
 				}
 				events = append(events, "boot")
-				return 0
-			}, func() error { events = append(events, "services"); return nil })
+				return 0, reset
+			}, func(booted bool) error {
+				if booted != reset {
+					t.Fatalf("service startup received booted=%v, want %v", booted, reset)
+				}
+				events = append(events, "services")
+				return nil
+			})
 			if code != 0 || !slices.Equal(events, []string{"boot", "services"}) || !strings.Contains(output.String(), "services are ready") {
 				t.Fatalf("exit=%d events=%v output=%q", code, events, output.String())
 			}
@@ -85,13 +91,13 @@ func TestVMStartFailureStopsBeforeNextStage(t *testing.T) {
 			var events []string
 			var output bytes.Buffer
 			code, _, _ := captureRun(t, func() int {
-				return startEnvironment([]string{"--reset", "run", "true"}, cli.IO{Stdout: &output, Stderr: &output}, func([]string, cli.IO) int {
+				return startEnvironment([]string{"--reset", "run", "true"}, cli.IO{Stdout: &output, Stderr: &output}, func([]string, cli.IO) (int, bool) {
 					events = append(events, "boot")
 					if phase == "boot" {
-						return 7
+						return 7, false
 					}
-					return 0
-				}, func() error { events = append(events, "services"); return errors.New("service startup failed") })
+					return 0, true
+				}, func(bool) error { events = append(events, "services"); return errors.New("service startup failed") })
 			})
 			want := []string{"boot"}
 			wantCode := 7

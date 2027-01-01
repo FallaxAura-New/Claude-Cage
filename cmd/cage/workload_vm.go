@@ -107,8 +107,8 @@ func runVMCommand(path, state string, args, startArgs []string, cfg cage.Config,
 		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", fmt.Sprint(disk), "--preinstall=node,python,firefox,gh,claude,code-server"}, requireWorkbenchTools(args[1:])...)
 	}
 	if args[0] == "up" {
-		return startEnvironment(startArgs, cli.Stdio(), cli.Main, func() error {
-			return workbench.StartGuestServices(context.Background(), path, os.Stdout, os.Stderr)
+		return startEnvironment(startArgs, cli.Stdio(), cli.MainWithBootStatus, func(booted bool) error {
+			return workbench.StartGuestServices(context.Background(), path, booted, os.Stdout, os.Stderr)
 		})
 	}
 	if args[0] == "update-tools" {

@@ -698,7 +698,14 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
       }
       persistDraftState(draftRef.current, item, queueRef.current, queuePausedRef.current, waitingTurnIdRef.current);
       const snapshot = await request(sessionPath(id) + "/messages", { body: item });
-      if (live.current) { conflictIdRef.current = null; accept(snapshot, generation); setReload(n => n + 1); }
+      if (live.current) {
+        conflictIdRef.current = null;
+        accept(snapshot, generation);
+        // A previous host's receipt can arrive after reconnect. Reconcile
+        // the original request before allowing the next message to send.
+        if (submission.current?.request_id === item.request_id) setUncertain(true);
+        else setReload(n => n + 1);
+      }
     } catch (error) {
       if (!live.current) return;
       if (accessDenied(error)) onDenied(error);

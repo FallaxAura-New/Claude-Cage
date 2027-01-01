@@ -183,3 +183,56 @@ func TestFavoriteStoreStandsWithoutAServer(t *testing.T) {
 		t.Fatalf("reopened: %+v %v", again, err)
 	}
 }
+
+func TestFavoriteStorePreservesUnreadableCatalog(t *testing.T) {
+	for _, tc := range []struct{ name, raw string }{
+		{"null", "null"},
+		{"invalid UTF-8", "{\"folders\":[{\"id\":\"work\",\"title\":\"a\xff\"}]}"},
+		{"unpaired surrogate", `{"items":[{"id":"a","title":"\ud800","url":"https://example.com/"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &favoriteStore{file: filepath.Join(t.TempDir(), "favorites.json")}
+			if err := os.WriteFile(store.file, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.change(nil); err == nil {
+				t.Error("unreadable bookmarks reported as a usable catalog")
+			}
+			if _, err := store.change(&favoriteChange{Action: "save_folder", Title: "Work"}); err == nil {
+				t.Error("changed an unreadable catalog")
+			}
+			if got, err := os.ReadFile(store.file); err != nil || string(got) != tc.raw {
+				t.Fatalf("original bookmarks not preserved: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestFavoriteStorePreservesDanglingLink(t *testing.T) {
+	store := &favoriteStore{file: filepath.Join(t.TempDir(), "favorites.json")}
+	target := filepath.Join(t.TempDir(), "offline.json")
+	if err := os.Symlink(target, store.file); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := store.change(&favoriteChange{Action: "save_folder", Title: "Work"}); err == nil {
+		t.Error("missing target treated as a new catalog")
+	}
+	if got, err := os.Readlink(store.file); err != nil || got != target {
+		t.Fatalf("bookmark link lost: %q, %v", got, err)
+	}
+}
+
+func TestFavoriteStoreAcceptsValidUnicode(t *testing.T) {
+	store := &favoriteStore{file: filepath.Join(t.TempDir(), "favorites.json")}
+	const raw = `{"items":null,"folders":[{"id":"f","title":"�\ud83d\udcda\\ud800"}]}`
+	if err := os.WriteFile(store.file, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.change(&favoriteChange{Action: "save_folder", Title: "Work"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.change(nil)
+	if err != nil || got.Items == nil || len(got.Folders) != 2 || got.Folders[0].Title != `�📚\ud800` {
+		t.Fatalf("valid bookmarks not preserved: %+v, %v", got, err)
+	}
+}
