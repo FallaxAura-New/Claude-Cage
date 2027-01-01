@@ -176,6 +176,8 @@ export async function uploadDesktopPhotoBatch({
   settleMs = 180,
 }) {
   const total = items.length;
+  // Retry and Continue reuse a slice of these items, but progress restarts for each attempt.
+  items.forEach((item, index) => { item.selectionNumber ??= index + 1; });
   let completed = 0;
   for (let index = 0; index < total; index++) {
     if (signal?.aborted) {
@@ -219,8 +221,8 @@ export async function uploadDesktopPhotoBatch({
       if (uncertain) {
         const name = item.name || "photo";
         message = remaining.length
-          ? mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。“继续”只添加后面 {2} 张。若缺图，请连同后面的图片重新选择，新选择会替换剩余列表。", index + 1, name, remaining.length)
-          : mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。若缺图，请重新选择这张图片。", index + 1, name);
+          ? mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。“继续”只添加后面 {2} 张。若缺图，请连同后面的图片重新选择，新选择会替换剩余列表。", item.selectionNumber, name, remaining.length)
+          : mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。若缺图，请重新选择这张图片。", item.selectionNumber, name);
       } else {
         message = error?.status === 404
           ? mobileText("这台电脑尚不支持手机相册传图，请更新电脑端 Cage。")

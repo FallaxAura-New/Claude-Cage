@@ -182,6 +182,29 @@ test("a missing middle receipt names the selection and gives only untouched phot
   assert.deepEqual(delivered, ["up-1", "up-2", "up-3"]);
 });
 
+test("Retry and Continue identify same-named photos by their original selection order", async () => {
+  const items = [1, 2, 3].map(size => ({ name: "image.png", bytes: new Uint8Array(size) }));
+  const attempts = [];
+  const request = async (_, { body }) => {
+    if (body.op === "start") return { upload_id: "up-" + body.size };
+    if (body.op === "finish") {
+      attempts.push(body.upload_id);
+      if (attempts.length === 2) throw Object.assign(new Error("Rejected"), { status: 400 });
+      if (attempts.length > 2) return null;
+    }
+    return { ok: true };
+  };
+  const batch = { sessionId: "fixture", request, settleMs: 0 };
+  const rejected = await uploadDesktopPhotoBatch({ ...batch, items });
+  const retry = await uploadDesktopPhotoBatch({ ...batch, items: rejected.remaining });
+  assert.equal(retry.uncertainItem, items[1]);
+  assert.match(retry.error, /第 2 张.*image\.png/);
+  const last = await uploadDesktopPhotoBatch({ ...batch, items: retry.remaining });
+  assert.equal(last.uncertainItem, items[2]);
+  assert.match(last.error, /第 3 张.*image\.png/);
+  assert.deepEqual(attempts, ["up-1", "up-2", "up-2", "up-3"]);
+});
+
 test("cancelling an in-flight finish never makes that photo safe to replay", async () => {
   const controller = new AbortController();
   const items = ["a", "b"].map(name => ({ name, bytes: new Uint8Array(5) }));

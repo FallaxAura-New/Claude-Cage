@@ -451,7 +451,7 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
         <div className="remote-upload-copy">
           <span>
             {photoUpload.finishing
-              ? mobileText("正在确认第 {0} 张图片。取消后请先核对远程对话。", photoUpload.current)
+              ? mobileText("正在确认第 {0} 张图片。取消后请先核对远程对话。", photoUpload.remaining[0].selectionNumber)
               : photoUpload.active
                 ? mobileText("正在添加图片 ({0}/{1}) · {2}%", photoUpload.current, photoUpload.total, photoUpload.percent)
                 : photoUpload.error}
