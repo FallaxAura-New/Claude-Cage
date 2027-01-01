@@ -80,19 +80,21 @@ enum MenuBarIconTests {
                 try check(alphaAt(rep, px: x, py: y) < 0.05, "corner (\(x),\(y)) at @\(scale)x should be transparent")
             }
 
-            // Key landmarks at @2x (36x36 px) to ensure bars, creature, and eye cutouts remain distinct.
-            if scale == 2 {
-                // Vertical bars at x=5.5 pt (px 10-11) and x=12.5 pt (px 24-25), y=9.0 pt (px 18).
-                try check(alphaAt(rep, px: 10, py: 18) > 0.9, "left vertical bar missing at @2x")
-                try check(alphaAt(rep, px: 24, py: 18) > 0.9, "right vertical bar missing at @2x")
-                // Cutout gap between left bar and creature center at x=6.25 pt (px 12), y=18.
-                try check(alphaAt(rep, px: 12, py: 18) < 0.1, "cutout gap next to left bar missing at @2x")
-                // Transparent eyes at x=8.0 pt (px 15-16) and x=10.0 pt (px 19-20), y=8.0 pt (px 15-16).
-                try check(alphaAt(rep, px: 15, py: 15) < 0.1, "left eye cutout missing at @2x")
-                try check(alphaAt(rep, px: 19, py: 15) < 0.1, "right eye cutout missing at @2x")
-                // Solid creature center between eyes at x=9.0 pt (px 17-18), y=8.0 pt (px 15-16).
-                try check(alphaAt(rep, px: 17, py: 15) > 0.9, "creature body center missing at @2x")
+            // The lighter body continues behind both bars and out to the hands.
+            // Sample each pixel from the outside edge on both halves of the symmetric icon.
+            func alpha(_ x: Int, _ y: Int) -> CGFloat {
+                alphaAt(rep, px: x * scale + (x >= 9 ? scale - 1 : 0), py: y * scale)
             }
+            for x in [2, 4, 6, 9, 11, 13, 15] {
+                try check((0.45...0.65).contains(alpha(x, 9)), "broken silhouette at x=\(x), @\(scale)x")
+            }
+            for x in [5, 12] {
+                try check(alpha(x, 4) > 0.9 && alpha(x, 9) > 0.9, "missing bar at @\(scale)x")
+            }
+            for x in [7, 10] {
+                try check(alpha(x, 7) > 0.9 && alpha(x, 13) > 0.45, "missing eye or foot at @\(scale)x")
+            }
+            try check(alpha(9, 13) < 0.1, "feet merged at @\(scale)x")
         }
         print("PASS MenuBarIconTests")
     }
