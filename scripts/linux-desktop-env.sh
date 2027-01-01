@@ -5,3 +5,12 @@ case "$(uname -s)/$(uname -m)" in
   *) echo 'Build the desktop on x86_64 or aarch64 Linux.' >&2; exit 1 ;;
 esac
 build_dir="$PWD/_output/linux-$arch"
+
+require_linux_backend_version() {
+  local actual
+  actual=$("$1" version)
+  if [[ "$actual" != "$2" ]]; then
+    printf 'Linux backend version %s does not match VERSION %s.\n' "$actual" "$2" >&2
+    exit 1
+  fi
+}

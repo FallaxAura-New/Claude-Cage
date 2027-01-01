@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -19,6 +20,7 @@ func TestStartPreservesVMOnUncertainShare(t *testing.T) {
 	}{
 		{name: "ssh connection recovers", recover: true, probeReply: "env-ok\n", probeCode: 255},
 		{name: "remote share reappears", recover: true, probeReply: "env-ok\nprobe-writable\n"},
+		{name: "write access recovers", recover: true, probeReply: "env-ok\nshare-ok\nprobe-not-writable\n"},
 		{name: "connection stays down", probeCode: 255},
 		{name: "read only VM also needs a reply", readOnly: true, probeCode: 255},
 		{name: "truncated guest response", probeReply: "env-ok\nshare-ok\n"},
@@ -62,13 +64,43 @@ func TestStartPreservesVMOnUncertainShare(t *testing.T) {
 				t.Fatalf("expected to retry on the running VM, got %d probes: %s", probes, se.out())
 			}
 			if tc.recover {
-				if code != 0 || len(se.g.ran) == 0 {
+				if code != 0 || len(se.g.ran) != 1 {
 					t.Fatalf("command failed after recovery: %d %s", code, se.out())
 				}
 			} else if code == 0 || len(se.g.ran) != 0 || !strings.Contains(se.out(), "could not verify") {
 				t.Fatalf("command should stop with a probe diagnostic: %d %s", code, se.out())
 			}
 		})
+	}
+}
+
+func TestStartOnlyRepairsRunningWriteFailureWhenAsked(t *testing.T) {
+	se := newStartEnv(t)
+	se.base()
+	if code := se.run("run", "true"); code != 0 {
+		t.Fatal(se.out())
+	}
+	se.g.ran = nil
+	se.fake.ShellFunc = func(name string, o vm.ShellOpts) int {
+		if len(o.Args) > 2 && o.Args[2] == probeScript && !strings.Contains(se.fake.CallLog(), "\nstart "+name+"\n") {
+			fmt.Fprintln(o.Stdout, "env-ok\nshare-ok\nprobe-not-writable")
+			return 0
+		}
+		return se.g.shell(name, o)
+	}
+	if code := se.run("run", "--rm", "true"); code == 0 || len(se.g.ran) != 0 || !strings.Contains(se.out(), "could not write to the shared directory") {
+		t.Fatalf("expected a write error without running the command: %d %s", code, se.out())
+	}
+	for _, op := range []string{"stop ", "edit ", "start ", "delete "} {
+		if strings.Contains("\n"+se.fake.CallLog(), "\n"+op) {
+			t.Fatalf("write failure interrupted an existing session: %s", se.fake.CallLog())
+		}
+	}
+	if files, err := os.ReadDir(se.proj); err != nil || len(files) != 0 {
+		t.Fatalf("probe left files behind: %v %v", files, err)
+	}
+	if code := se.run("run", "--repair", "true"); code != 0 || len(se.g.ran) != 1 || strings.Count(se.fake.CallLog(), "\nstop ") != 1 {
+		t.Fatalf("expected a single repair and run: %d %s", code, se.out())
 	}
 }
 

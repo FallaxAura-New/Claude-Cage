@@ -656,6 +656,11 @@ func (s *start) afterBoot(isNew, wasRunning, wantWritable bool) error {
 				s.warnf("Error: --readonly was requested but not applied. Aborting.")
 				return errStop
 			}
+		case wantWritable && wasRunning && !o.Repair:
+			// A failed write alone does not justify interrupting existing
+			// sessions. Explicit repair can still restart the instance.
+			s.warnf("Error: could not write to the shared directory. Existing sessions were left running. Check directory permissions and free disk space, then retry.")
+			return errStop
 		case wantWritable:
 			s.warnf("Project mount is not writable; repairing...")
 		}

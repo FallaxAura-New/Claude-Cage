@@ -16,8 +16,8 @@ else
   # For constrained remote test hosts. The caller supplies the backend built
   # from this exact source tree, and npm licenses from a locked npm ci.
   [[ -x _output/bin/cage ]] || { echo 'Missing prebuilt Linux backend.' >&2; exit 1; }
-  _output/bin/cage help >/dev/null
 fi
+require_linux_backend_version _output/bin/cage "$version"
 _output/bin/cage verify-web-assets
 mkdir -p "$build_dir"
 stage=$(mktemp -d "$build_dir/build.XXXXXX")

@@ -27,8 +27,14 @@ async function check(language) {
   page.on("pageerror", error => errors.push(error.message));
   const id = "a6744768-5b44-4baf-9378-df5ec1b20f6b";
   const second = "f1b9acae-e7af-4072-9031-db7932664230";
+  const interrupted = "主机服务重新启动。请检查本轮结果后再发送消息。";
+  const failed = "本轮结果未能保存，请检查主机磁盘后重新读取会话";
   const session = {id, title: "已核对的会话", workspace: "/lib", generation: id, revision: 1,
-    turns: [{id, text: "可见的会话内容", status: "completed"}]};
+    turns: [
+      {id: "first", error: interrupted, status: "interrupted"},
+      {id: "second", error: failed, status: "failed"},
+      {id, text: "可见的会话内容", status: "failed", error: "保存"},
+    ]};
   const other = {id: second, title: "另一会话", workspace: "/first", generation: second, revision: 1,
     turns: [{id: second, text: "已切换项目", status: "completed"}]};
   const projects = [{name: "第一个项目", path: "/first"}, {name: "原项目", path: "/second", folders: ["/lib"]}];
@@ -64,6 +70,8 @@ async function check(language) {
   await firstInspection;
   assert.equal(await page.evaluate(() => document.documentElement.lang), language);
   await page.getByText("可见的会话内容").waitFor();
+  // External errors can coincide with a UI label. Only Cage diagnostics change.
+  assert.deepEqual(await page.locator(".turn-error").allTextContents(), [t(interrupted), t(failed), "保存"]);
   await page.waitForFunction(() => history.state?.cageCLI?.project === "/second");
   assert.equal(await page.evaluate(() => location.search), "");
   assert.ok(inspections > 0 && reads > 0);

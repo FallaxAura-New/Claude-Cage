@@ -255,11 +255,12 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
   const photoAbort = useRef(null);
   const [showAddress, setShowAddress] = useState(tool === "browser");
   const [addressNotice, setAddressNotice] = useState("");
-  const [favorites, setFavorites] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [overlay, setOverlay] = useState(null);
+  const favoritesOpen = overlay?.kind === "favorites";
+  const historyOpen = overlay?.kind === "history";
   const [sourceVersion, setSourceVersion] = useState(0);
   const sourcesChanged = () => setSourceVersion(version => version + 1);
-  const overlayOpen = favorites || historyOpen;
+  const overlayOpen = Boolean(overlay);
   const surface = useRef(null);
   const stage = useRef(null);
   const gesture = useRef(null);
@@ -305,7 +306,7 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
   useEffect(() => {
     if (preview) return;
     const session = connectDisplay(stage.current, next => {
-      if (!next.frame) {gesture.current = null; setKeyboard(""); setFavorites(false); setHistoryOpen(false);}
+      if (!next.frame) {gesture.current = null; setKeyboard(""); setOverlay(null);}
       setState(next);
     }, id, start, tool, initialURL, desktop ? { quality: desktopQualityRef.current } : undefined);
     controls.current = session;
@@ -361,6 +362,20 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
     void startPhotoBatch(files.map(file => ({ file, name: file.name || "photo" })));
   };
 
+  const toggleOverlay = kind => {
+    gesture.current = null;
+    controls.current.cancelScroll();
+    setOverlay(current => current?.kind === kind ? null : { kind });
+  };
+  // Each opening has its own identity. A late navigation may only dismiss
+  // the panel that was open when the user requested it.
+  const closeOverlay = () => setOverlay(current => current === overlay ? null : current);
+  const navigate = url => controls.current.navigate(url);
+  const goToAddress = async url => {
+    const opened = await navigate(url);
+    if (opened) closeOverlay();
+    return opened;
+  };
   const send = (payload, expected) => controls.current?.send(payload, expected);
   const point = event => framePoint(surface.current.getBoundingClientRect(), frame, event.clientX, event.clientY);
   const down = event => {
@@ -420,14 +435,14 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
   };
   return <section className="remote-browser" aria-label={name} hidden={covered}>
     {!desktop && addressSlot && frame && (showAddress
-      ? createPortal(<AddressBar frame={frame} sourceVersion={sourceVersion} goToAddress={async url => {const opened = await controls.current.navigate(url); if (opened) { setFavorites(false); setHistoryOpen(false); } return opened;}} onNotice={setAddressNotice} />, addressSlot)
+      ? createPortal(<AddressBar frame={frame} sourceVersion={sourceVersion} goToAddress={goToAddress} onNotice={setAddressNotice} />, addressSlot)
       : hostname && hostname !== "claude.ai" && createPortal(<span className="remote-domain" title={hostname}><Globe2 size={14} />{hostname}</span>, addressSlot))}
     {frame && state.homeNotice && <p className="remote-home-note" role="status">{state.homeNotice}</p>}
     {frame && showAddress && addressNotice && <p className="remote-note" role="alert">{addressNotice}</p>}
     <div ref={stage} className={frame && !overlayOpen ? "remote-stage interactive" : "remote-stage"} onPointerDown={down} onPointerMove={move} onPointerUp={up}
       onPointerCancel={() => {gesture.current = null; controls.current?.cancelScroll();}} onWheel={wheel} onContextMenu={e => {if (!overlayOpen) e.preventDefault();}}>
-      {frame && favorites ? <PhoneFavorites frame={frame} onChanged={sourcesChanged} navigate={url => controls.current.navigate(url)} onClose={() => setFavorites(false)}/> :
-       frame && historyOpen ? <PhoneHistory onChanged={sourcesChanged} navigate={url => controls.current.navigate(url)} onClose={() => setHistoryOpen(false)} /> :
+      {frame && favoritesOpen ? <PhoneFavorites frame={frame} onChanged={sourcesChanged} navigate={navigate} onClose={closeOverlay}/> :
+       frame && historyOpen ? <PhoneHistory onChanged={sourcesChanged} navigate={navigate} onClose={closeOverlay} /> :
        frame ? <div className={reading ? "display-surface reading" : "display-surface"} ref={surface}>
         <img className="remote-screen" alt={desktop ? mobileText("远程 Desktop 画面") : mobileText("远程浏览器画面")} src={frame.image} draggable={false} onDragStart={e => e.preventDefault()} />
       </div> :
@@ -509,10 +524,10 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
         <Tool label={mobileText("上一页")} icon={ArrowLeft} disabled={!frame || state.busy || overlayOpen} onClick={() => send({type:"back"}, frame)} />
         <Tool label={mobileText("下一页")} icon={ArrowRight} disabled={!frame || state.busy || overlayOpen} onClick={() => send({type:"forward"}, frame)} />
         {tool === "claude" && <Tool label={mobileText("网页地址")} aria-pressed={showAddress} icon={Globe2} disabled={!frame} onClick={() => {setAddressNotice(""); setShowAddress(!showAddress);}} />}
-        {tool === "browser" && <Tool label={mobileText("收藏夹")} icon={BookOpen} disabled={!frame} aria-expanded={favorites}
-          onClick={() => {gesture.current = null; controls.current.cancelScroll(); setHistoryOpen(false); setFavorites(!favorites);}} />}
+        {tool === "browser" && <Tool label={mobileText("收藏夹")} icon={BookOpen} disabled={!frame} aria-expanded={favoritesOpen}
+          onClick={() => toggleOverlay("favorites")} />}
         {tool === "browser" && <Tool label={mobileText("浏览历史")} icon={History} disabled={!frame} aria-expanded={historyOpen}
-          onClick={() => {gesture.current = null; controls.current.cancelScroll(); setFavorites(false); setHistoryOpen(!historyOpen);}} />}
+          onClick={() => toggleOverlay("history")} />}
         <Tool label={mobileText("重新加载网页")} icon={RotateCw} disabled={!frame || state.busy || overlayOpen} onClick={() => send({type:"reload"}, frame)} />
       </>}
       <Tool label={mobileText("输入文字")} icon={Keyboard} disabled={!focus || state.busy || overlayOpen}

@@ -577,21 +577,24 @@ export function AccountMenu({ onSettings, onConfirm, onStatus, busy }) {
     window.addEventListener("resize", place);
     node.querySelector('[role="menuitem"]').focus();
     const dismiss = (event) => {
+      const restoreFocus = event.key === "Escape" || event.type === "cage-close-menu";
       if (
-        event.key === "Escape" ||
+        restoreFocus ||
         (event.type === "click" &&
           !root.current?.contains(event.target) &&
           !node?.contains(event.target))
       ) {
-        if (event.key === "Escape") root.current?.querySelector(".account-trigger")?.focus();
+        if (restoreFocus) root.current?.querySelector(".account-trigger")?.focus();
         setMenu(null);
       }
     };
     window.addEventListener("click", dismiss);
+    document.addEventListener("cage-close-menu", dismiss);
     window.addEventListener("keydown", dismiss);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("click", dismiss);
+      document.removeEventListener("cage-close-menu", dismiss);
       window.removeEventListener("keydown", dismiss);
     };
   }, [menu]);

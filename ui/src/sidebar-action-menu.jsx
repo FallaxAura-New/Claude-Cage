@@ -47,12 +47,14 @@ export function SidebarActionMenu({ id, menu, label, onClose, children }) {
     document.addEventListener("click", outside, true);
     document.addEventListener("keydown", keydown);
     document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("cage-close-menu", closeCommand);
     document.addEventListener("cage-close-modal", closeCommand);
     window.addEventListener("resize", closeCommand);
     return () => {
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", keydown);
       document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("cage-close-menu", closeCommand);
       document.removeEventListener("cage-close-modal", closeCommand);
       window.removeEventListener("resize", closeCommand);
     };

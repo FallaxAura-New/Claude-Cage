@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createWorkbench } from "./workbench-fixture.mjs";
 
 const output=process.env.CAGE_TOKEN_USAGE_EVIDENCE;
@@ -189,11 +189,33 @@ try {
   assert.match(await caption.textContent(),/^2026-11-15，/);
   assert.equal(await guide.getAttribute("x1"),await focused.getAttribute("cx"));
   const year=main.getByRole("combobox",{name:"统计年份",exact:true});
+  const selectedDayVisible=()=>main.locator(".token-heat-scroll").evaluate(scroll=>{
+    const box=scroll.getBoundingClientRect();
+    const day=scroll.querySelector('[aria-pressed="true"]').getBoundingClientRect();
+    return day.left>=box.left-1 && day.right<=box.right+1;
+  });
+  // On New Year's Day a calendar scrolled to December shows only disabled days.
+  await page.setViewportSize({width:375,height:812});
+  const previousSnapshot=stored.snapshot;
+  stored.snapshot={...previousSnapshot,today:"2027-01-01",days:[...previousSnapshot.days,{...dayRow,date:"2027-01-01"}]};
+  await page.clock.fastForward(15000);
+  await main.locator("#token-day-2027-01-01[aria-pressed=true]").waitFor();
+  assert.ok(await selectedDayVisible(),"the first available day should be in view");
+  await page.evaluate(()=>document.documentElement.dir="rtl");
   await year.click();
   await page.getByRole("option",{name:"2024 年",exact:true}).click();
   assert.equal(await main.locator("button.token-cell").count(),366);
   assert.deepEqual(await dateTicks(),["12/30","12/31"]);
   assert.equal(await dailyCurve.getByRole("img").count(),1);
+  assert.ok(await selectedDayVisible(),"the selected December date should be in view in RTL");
+  await main.locator("#token-day-2024-12-31").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.locator(":focus").getAttribute("id"),"token-day-2024-12-24");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.locator(":focus").getAttribute("id"),"token-day-2024-12-31");
+  await page.evaluate(()=>document.documentElement.dir="ltr");
+  await page.setViewportSize({width:1280,height:850});
+  stored.snapshot=previousSnapshot;
   await year.click();
   await page.getByRole("option",{name:"2026 年",exact:true}).click();
   const sample = {date:"2026-11-15", model:"provider/local", client:"ide", source:"default", requests:1,
@@ -280,6 +302,17 @@ try {
   assert.equal((await dateTicks())[0],"01/01");
   assert.equal((await dateTicks()).at(-1),"11/16");
   assert.equal(await main.locator(".token-curve-dot").count(),0);
+  // Persian normally uses a different calendar. All twelve grid columns
+  // must still name the Gregorian months of the ISO dates below them.
+  const fa=JSON.parse(await readFile(new URL("../src/locales/fa.json",import.meta.url),"utf8"));
+  await page.route("**/api/client/language",route=>route.fulfill({json:{language:"fa",active:"fa",system:"fa"}}));
+  await page.reload();
+  await page.locator(".account-trigger").click();
+  await page.getByRole("menuitem",{name:fa["设置"],exact:true}).click();
+  const headings=page.locator(".token-month");
+  await headings.first().waitFor();
+  const expected=await page.evaluate(()=>Array.from({length:12},(_,i)=>new Date(2026,i,1).toLocaleDateString("fa-u-ca-gregory",{month:"short"})));
+  assert.deepEqual(await headings.allTextContents(),expected);
   assert.deepEqual(errors,[]);
   console.log("PASS: heatmap and curves, entrypoint distribution and filtering, matching request totals, five-part USD estimates, missing rates, stale edits, keyboard popup selection, day navigation, 375px/200% layout, pause persistence, retry, removal of a hovered point on refresh, clear/cancel and empty state.");
 }finally{await browser.close();}

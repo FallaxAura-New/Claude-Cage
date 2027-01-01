@@ -9,6 +9,9 @@ for (const language of ["zh-CN", "ru", "ar"]) {
   const clientContext = { mode: "local", client_platform: "darwin", server_platform: "darwin" };
   const { browser, page, errors } = await createWorkbench({
     waitForReady: false,
+    beforeNavigate: async (_, state) => {
+      state.status.ready = state.status.vm_running = true;
+    },
     clientContext,
     clientRequest: (route, path) => {
       if (path === "/client/language") return route.fulfill({ json: { language, active: language, system: "zh-CN" } });
@@ -54,7 +57,9 @@ for (const language of ["zh-CN", "ru", "ar"]) {
     // Focus must reveal the last item without moving the return button away.
     await back.focus();
     const count = await nav.getByRole("button").count();
-    for (let i = 0; i < count; i++) await page.keyboard.press("Tab");
+    // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+    const nextControl = process.platform === "darwin" && browser.browserType().name() === "webkit" ? "Alt+Tab" : "Tab";
+    for (let i = 0; i < count; i++) await page.keyboard.press(nextControl);
     assert.ok(await about.evaluate(el => {
       const area = el.closest("nav").getBoundingClientRect();
       const bounds = el.getBoundingClientRect();
@@ -75,6 +80,51 @@ for (const language of ["zh-CN", "ru", "ar"]) {
     await page.getByRole("region", { name: label("关于 Cage"), exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await sidebar.waitFor({ state: "hidden" });
+    // The settings shortcut bypasses click-away dismissal. Workspace menus
+    // are mounted outside the inert shell and must not keep handling keys.
+    await page.setViewportSize({ width: 720, height: 500 });
+    const modifier = await page.evaluate(() => /Mac/i.test(navigator.platform) ? "Meta" : "Control");
+    for (const selector of [".project-heading [data-terminal-location]", ".project-more-button", ".account-trigger"]) {
+      const trigger = page.locator(selector).first();
+      await trigger.press("Enter");
+      const menu = page.getByRole("menu");
+      await menu.waitFor();
+      await page.keyboard.press(modifier + "+,");
+      await back.waitFor();
+      await page.keyboard.press("ArrowDown");
+      assert.ok(await back.evaluate(el => el === document.activeElement), selector + " stole focus from settings");
+      assert.equal(await menu.count(), 0, selector + " left a menu over settings");
+      await page.keyboard.press("Escape");
+      await sidebar.waitFor({ state: "hidden" });
+      assert.ok(await trigger.evaluate(el => el === document.activeElement), selector + " did not regain focus");
+    }
+    // Entering settings hides the panel without losing a terminal in progress.
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.locator(".project-heading [data-terminal-location]").first().press("Enter");
+    await page.getByRole("menuitem").filter({ hasText: label("Claude 终端") }).press("Enter");
+    const form = page.locator(".terminal-create-form");
+    const handoff = form.getByRole("checkbox", { name: label("额度用尽后自动接续") });
+    await handoff.check();
+    await form.getByRole("checkbox", { name: label("在独立 Git 工作树中启动") }).check();
+    const name = form.getByRole("textbox");
+    await name.fill("feature-settings");
+    for (const open of [
+      () => page.keyboard.press(modifier + "+,"),
+      () => page.evaluate(() => window.cageWorkbenchAction("settings")),
+      () => button(page, "设置").click(),
+    ]) {
+      await open();
+      await back.waitFor();
+      assert.equal(await form.count(), 0, "terminal form remained over settings");
+      await page.keyboard.press("Escape");
+      await sidebar.waitFor({ state: "hidden" });
+      assert.equal(await form.count(), 1, "settings discarded the terminal form");
+      assert.equal(await name.inputValue(), "feature-settings");
+      assert.ok(await handoff.isChecked());
+      assert.ok(await name.evaluate(el => el === document.activeElement));
+    }
+    await page.keyboard.press("Escape");
+    assert.equal(await form.count(), 0, "Escape did not close the restored form");
     assert.deepEqual(errors, []);
     console.log("PASS: localized settings sidebar and keyboard navigation", language);
   } finally { await browser.close(); }

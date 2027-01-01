@@ -32,6 +32,7 @@ bundle="$PWD/_output/Cage.app"
 mkdir -p "$release"
 if [[ "${1:-}" != --from-notarized-app ]]; then
   bash scripts/build-app.sh
+  bundle="${CAGE_BUILD_OUTPUT:-$bundle}"
   ditto -c -k --keepParent "$bundle" "$release/Cage-notarization.zip"
   xcrun notarytool submit "$release/Cage-notarization.zip" \
     "${notary_credentials[@]}" --wait --timeout 20m \
@@ -93,5 +94,7 @@ curl --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
 mv "$release/$core_source.part" "$release/$core_source"
 tar -tzf "$release/$core_source" > /dev/null
 (cd "$release" && shasum -a 256 "$artifact" "$core_source" > SHA256SUMS)
-node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/_output"
+if [[ "$bundle" == "$PWD/_output/Cage.app" ]]; then
+  node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/_output"
+fi
 printf 'Verified release artifacts:\n%s/%s\n%s/%s\n%s/SHA256SUMS\n' "$release" "$artifact" "$release" "$core_source" "$release"

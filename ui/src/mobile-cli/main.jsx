@@ -1,4 +1,4 @@
-import { mobileBackendText, mobileLocale, mobileText } from "./language.mjs";
+import { mobileBackendText, mobileLocale, mobileText, mobileTurnError } from "./language.mjs";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -918,7 +918,7 @@ function Chat({ id, drafts, ready, visible, refresh, preview, onPreview, headerS
           {turn.id === last.id && turn.status === "running" && turn.approval?.id && <Approval
             key={turn.approval.id} approval={turn.approval} busy={busy || session.paused} feedback={approvalFeedback?.id === turn.approval.id ? approvalFeedback : null}
             onDecide={(allow) => decide(turn.id, turn.approval.id, allow)} />}
-          {turn.error && <div className="turn-error">{turn.error}</div>}
+          {turn.error && <div className="turn-error">{mobileTurnError(turn)}</div>}
           {turn.denied_tools?.length > 0 && <div className="turn-tools">{mobileText("以下工具需要授权，本次调用已拒绝。")}<span>{turn.denied_tools.join("、")}</span></div>}
           {["failed", "interrupted", "stopped"].includes(turn.status) && <p className="note">{labels[turn.status]}</p>}
         </article>
