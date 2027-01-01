@@ -441,11 +441,9 @@ func TestExternalPluginAlwaysGrantAllowsLongArgumentsAndKeepsGuards(t *testing.T
 		t.Fatalf("short forceAsk call: err=%v asked=%d, want nil and 2", err, asked.Load())
 	}
 
-	// 5. After permission expansion or grant revocation, oversized calls are rejected again.
-	restarted := approvalsAnswering(desktop.Deny, true, &asked, nil)
-	restarted.Grants = &desktopclient.HostGrants{Path: path}
-	restarted.Permissions = map[string][]string{"notes-cli": {"files", "network"}}
-	if err := restarted.ApproveTool(context.Background(), hostbridge.ToolRequest{
+	// 5. On the same connection, after permission expansion or grant revocation, oversized calls are rejected again.
+	approvals.Permissions = map[string][]string{"notes-cli": {"files", "network"}}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
 		Plugin:    "notes-cli",
 		Tool:      "create_note",
 		Arguments: longArgs,
@@ -455,8 +453,8 @@ func TestExternalPluginAlwaysGrantAllowsLongArgumentsAndKeepsGuards(t *testing.T
 	if err := (&desktopclient.HostGrants{Path: path}).Revoke(desktopclient.HostGrantPlugin + "notes-cli"); err != nil {
 		t.Fatal(err)
 	}
-	restarted.Permissions = map[string][]string{"notes-cli": {"files"}}
-	if err := restarted.ApproveTool(context.Background(), hostbridge.ToolRequest{
+	approvals.Permissions = map[string][]string{"notes-cli": {"files"}}
+	if err := approvals.ApproveTool(context.Background(), hostbridge.ToolRequest{
 		Plugin:    "notes-cli",
 		Tool:      "create_note",
 		Arguments: longArgs,

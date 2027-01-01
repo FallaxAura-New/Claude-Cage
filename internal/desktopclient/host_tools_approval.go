@@ -275,10 +275,12 @@ func (a *HostApprovals) decideWithRequest(ctx context.Context, key string, permi
 }
 
 func (a *HostApprovals) AlwaysAllowed(key string, permissions []string) bool {
+	if a.Grants != nil {
+		return a.Grants.Allowed(key, permissions)
+	}
 	a.mu.Lock()
-	allowed := a.allowed[key]
-	a.mu.Unlock()
-	return allowed || a.Grants != nil && a.Grants.Allowed(key, permissions)
+	defer a.mu.Unlock()
+	return a.allowed[key]
 }
 
 // The remote protocol's command field is the complete display text, including
