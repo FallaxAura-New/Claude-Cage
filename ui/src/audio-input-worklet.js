@@ -11,24 +11,22 @@ export class PCMCaptureResampler {
     this.frame = new Int16Array(this.frameSamples);
     this.offset = 0;
     this.phase = 0;
-    this.hasLast = false;
     this.lastSample = 0;
   }
   push(input, inputRate) {
     if (!input || !input.length || !Number.isFinite(inputRate) || inputRate <= 0) return [];
-    const step = inputRate / this.targetRate;
     const packets = [];
     const count = input.length;
-    if (!this.hasLast) {
-      this.lastSample = input[0];
-      this.hasLast = true;
-    }
+    // Track the position in target-rate units. At a fractional position
+    // beyond the last sample, wait for the next render block instead of
+    // repeating the last value; lastSample then supplies the other endpoint.
     let pos = this.phase;
-    while (pos < count) {
-      const idx = Math.floor(pos);
-      const frac = pos - idx;
+    const end = (count - 1) * this.targetRate;
+    while (pos <= end) {
+      const idx = Math.floor(pos / this.targetRate);
+      const frac = (pos - idx * this.targetRate) / this.targetRate;
       const a = idx < 0 ? this.lastSample : input[idx];
-      const b = idx + 1 < count ? input[idx + 1] : input[count - 1];
+      const b = frac === 0 ? a : input[idx + 1];
       let sample = a + (b - a) * frac;
       if (sample > 1) sample = 1;
       else if (sample < -1) sample = -1;
@@ -37,10 +35,10 @@ export class PCMCaptureResampler {
         packets.push(this._emitFrame());
         this.offset = 0;
       }
-      pos += step;
+      pos += inputRate;
     }
     this.lastSample = input[count - 1];
-    this.phase = pos - count;
+    this.phase = pos - count * this.targetRate;
     return packets;
   }
   _emitFrame() {

@@ -8,7 +8,7 @@ Cage 的 Windows 版本面向 Windows 10 22H2（内部版本 19045）和 Windows
 |---|---|
 | 系统 | x64 Windows 10 22H2 或 Windows 11；不包含 Windows ARM64 与 32 位系统 |
 | 虚拟化 | BIOS/UEFI 已启用处理器虚拟化，Windows 已启用“Windows 虚拟机监控程序平台” |
-| 存储 | 使用本地磁盘，保留安装包、Linux 镜像、虚拟磁盘和更新备份所需空间；初始虚拟磁盘上限为 24 GiB |
+| 存储 | 使用本地磁盘，为安装包、Linux 镜像、虚拟磁盘和更新备份留足空间。新建环境的虚拟磁盘默认上限为 128 GiB，实际占用随写入量增长 |
 | 代理 | 自己的 Clash/Mihomo YAML 来源或 HTTP/SOCKS5 节点；Cage 不提供代理服务 |
 
 在“启用或关闭 Windows 功能”中启用“Windows 虚拟机监控程序平台”，按系统要求重启。也可在管理员终端执行：

@@ -22,13 +22,15 @@ test("PCMCaptureResampler converts 48 kHz mono float samples to 20 ms s16le pack
 
 test("PCMCaptureResampler resamples 44.1 kHz input cleanly across 128-sample blocks", () => {
   const resampler = new PCMCaptureResampler(48000, 960);
-  // Push 4410 samples (0.1 s at 44.1 kHz) of constant 0.25 -> should yield 5 packets (4800 samples).
+  // The last fractional output needs one sample from the next block.
   const packets = [];
   for (let offset = 0; offset < 4410; offset += 128) {
     const len = Math.min(128, 4410 - offset);
     const chunk = new Float32Array(len).fill(0.25);
     packets.push(...resampler.push(chunk, 44100));
   }
+  assert.equal(packets.length, 4);
+  packets.push(...resampler.push(new Float32Array([0.25]), 44100));
   assert.equal(packets.length, 5);
   for (const packet of packets) {
     assert.equal(packet.byteLength, 1920);
@@ -36,4 +38,20 @@ test("PCMCaptureResampler resamples 44.1 kHz input cleanly across 128-sample blo
     assert.ok(Math.abs(view.getInt16(0, true) - 8192) <= 1);
     assert.ok(Math.abs(view.getInt16(1918, true) - 8192) <= 1);
   }
+});
+
+test("PCMCaptureResampler interpolates across microphone render-block boundaries", () => {
+  const input = Float32Array.from({ length: 44101 },
+    (_, i) => 0.8 * Math.sin(2 * Math.PI * 1000 * i / 44100));
+  function resample(chunkSize) {
+    const resampler = new PCMCaptureResampler();
+    const packets = [];
+    for (let start = 0; start < input.length; start += chunkSize) {
+      packets.push(...resampler.push(input.subarray(start, start + chunkSize), 44100));
+    }
+    return packets;
+  }
+  const whole = resample(input.length);
+  assert.equal(whole.length, 50);
+  assert.deepEqual(resample(128), whole);
 });
