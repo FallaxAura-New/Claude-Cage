@@ -96,37 +96,104 @@ test("uploadDesktopPhotoBatch preserves failed tail for retry (#1007)", async ()
 });
 
 for (const status of [undefined, 408, 409, 502]) {
-  test(`lost or ambiguous photo finish receipt (${status}) is never replayed automatically`, async () => {
-    let nextID=0, first=true;
-    const delivered=[];
-    const items=[{name:"first.png",bytes:new Uint8Array(10)},{name:"second.png",bytes:new Uint8Array(20)}];
-    const request=async(_,{body})=>{
-      if(body.op==="start")return {upload_id:"upload-"+ ++nextID,chunk_size:4096};
-      if(body.op==="chunk")return {received:Buffer.from(body.data,"base64").length};
-      if(body.op==="finish"){
+  test(`lost or ambiguous photo finish receipt (${status}) is never replayed automatically`, async t => {
+    const delivered = [];
+    const items = ["first.png", "second.png"].map(name => ({ name, bytes: new Uint8Array(10) }));
+    let nextID = 0;
+    t.mock.method(globalThis, "fetch", async (_path, options) => {
+      const body = JSON.parse(options.body);
+      if (body.op === "start") return Response.json({ upload_id: "upload-" + ++nextID });
+      if (body.op === "finish") {
         delivered.push(body.upload_id);
-        if(first){first=false;throw Object.assign(Error("lost finish response"),{status});}
+        if (delivered.length === 1) {
+          if (!status) throw new Error("lost finish response");
+          return new Response("interrupted", { status });
+        }
       }
-      return {ok:true};
-    };
-    const result=await uploadDesktopPhotoBatch({sessionId:"fixture",items,request,settleMs:0});
-    assert.deepEqual(result.remaining,[items[1]]);
-    assert.equal(result.uncertainItem,items[0]);
-    assert.match(result.error,/first.png/);
-    await uploadDesktopPhotoBatch({sessionId:"fixture",items:result.remaining,request,settleMs:0});
-    assert.deepEqual(delivered,["upload-1","upload-2"]);
+      return Response.json({ ok: true });
+    });
+    const result = await uploadDesktopPhotoBatch({ sessionId: "fixture", items, settleMs: 0 });
+    assert.deepEqual(result.remaining, [items[1]]);
+    assert.equal(result.uncertainItem, items[0]);
+    assert.match(result.error, /first\.png/);
+    await uploadDesktopPhotoBatch({ sessionId: "fixture", items: result.remaining, settleMs: 0 });
+    assert.deepEqual(delivered, ["upload-1", "upload-2"]);
   });
 }
-for (const operation of ["chunk","finish"]) {
-  test(`definite photo ${operation} failure preserves the file for retry`, async()=>{
-    const items=[{name:"first.png",bytes:new Uint8Array(10)},{name:"second.png",bytes:new Uint8Array(20)}];
-    const request=async(_,{body})=>{
-      if(body.op==="start")return {upload_id:"id",chunk_size:4096};
-      if(body.op===operation)throw Object.assign(Error("rejected"),{status:operation==="finish"?400:undefined});
-      return {ok:true};
-    };
-    const result=await uploadDesktopPhotoBatch({sessionId:"fixture",items,request,settleMs:0});
-    assert.deepEqual(result.remaining,items);
-    assert.equal(result.uncertainItem,undefined);
+
+for (const [operation, status] of [["chunk", undefined], ["start", 404], ["finish", 400], ["finish", 410], ["finish", 423]]) {
+  test(`definite photo ${operation} failure (${status}) preserves the file for retry`, async t => {
+    const items = ["first.png", "second.png"].map(name => ({ name, bytes: new Uint8Array(10) }));
+    t.mock.method(globalThis, "fetch", async (_path, options) => {
+      const { op } = JSON.parse(options.body);
+      if (op === operation) {
+        if (!status) throw new Error("lost chunk response");
+        return new Response(status === 423 ? "请先解锁 Cage" : "请求已拒绝", { status });
+      }
+      return Response.json(op === "start" ? { upload_id: "id" } : { ok: true });
+    });
+    const result = await uploadDesktopPhotoBatch({ sessionId: "fixture", items, settleMs: 0 });
+    assert.deepEqual(result.remaining, items);
+    assert.equal(result.uncertainItem, undefined);
+    assert.ok(result.error);
+    if (status === 404) assert.match(result.error, /更新电脑端/);
+    if (status === 423) assert.match(result.error, /解锁/);
   });
 }
+
+test("a missing middle receipt names the selection and gives only untouched photos to Continue", async () => {
+  const items = [1, 2, 3].map(size => ({ name: "image.png", bytes: new Uint8Array(size) }));
+  const delivered = [];
+  const updates = [];
+  const request = async (_, { body }) => {
+    if (body.op === "start") return { upload_id: "up-" + body.size };
+    if (body.op === "finish") {
+      delivered.push(body.upload_id);
+      if (body.upload_id === "up-2") return null;
+    }
+    return { ok: true };
+  };
+  const batch = { sessionId: "fixture", request, settleMs: 0 };
+  const result = await uploadDesktopPhotoBatch({ ...batch, items, onUpdate: next => updates.push(next) });
+  const notice = updates.at(-1);
+  assert.equal(result.completed, 1);
+  assert.match(notice.error, /第 2 张.*image\.png/);
+  assert.match(notice.error, /继续.*1 张/);
+  assert.match(notice.error, /重新选择.*替换/);
+  assert.deepEqual(notice.remaining, [items[2]]);
+  const retry = await uploadDesktopPhotoBatch({ ...batch, items: notice.remaining });
+  assert.equal(retry.completed, 1);
+  assert.deepEqual(delivered, ["up-1", "up-2", "up-3"]);
+});
+
+test("cancelling an in-flight finish never makes that photo safe to replay", async () => {
+  const controller = new AbortController();
+  const items = ["a", "b"].map(name => ({ name, bytes: new Uint8Array(5) }));
+  const operations = [];
+  const request = async (_, { body }) => {
+    operations.push(body.op);
+    if (body.op === "start") return { upload_id: "up-1" };
+    if (body.op === "finish") {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    return { ok: true };
+  };
+  const result = await uploadDesktopPhotoBatch({ sessionId: "fixture", items, request, signal: controller.signal });
+  assert.equal(result.aborted, true);
+  assert.equal(result.completed, 0);
+  assert.equal(result.uncertainItem, items[0]);
+  assert.deepEqual(result.remaining, [items[1]]);
+  assert.deepEqual(operations, ["start", "chunk", "finish", "cancel"]);
+});
+
+test("a malformed last receipt leaves no retry and directs the user to check before reselecting", async () => {
+  const item = { name: "last.png", bytes: new Uint8Array(5) };
+  const request = async (_, { body }) => body.op === "start" ? { upload_id: "up-1" } : { ok: "true" };
+  const result = await uploadDesktopPhotoBatch({ sessionId: "fixture", items: [item], request });
+  assert.equal(result.completed, 0);
+  assert.equal(result.uncertainItem, item);
+  assert.deepEqual(result.remaining, []);
+  assert.match(result.error, /第 1 张.*last\.png.*远程对话.*重新选择/);
+  assert.doesNotMatch(result.error, /继续|替换/);
+});

@@ -1,3 +1,5 @@
+import { translate } from "./message-catalog.mjs";
+
 export async function copyGuestText({ request, sendCopy, valid }) {
   const before = await request({ phase: "prepare" });
   if (!valid() || typeof before.revision !== "number" || typeof before.session !== "string") throw new Error("复制窗口已变化，请重新选择文本。");
@@ -121,8 +123,15 @@ export function shareClipboard({ connect, native, onStatus, setActive, interval 
       setActive(true);
       errorShown = false;
       failures = 0;
-    } catch {
+    } catch (error) {
       if (disposed || socket !== currentSocket || session !== sessionGeneration) return;
+      // A local edit only invalidates this paste. Background polls can
+      // share its promise, so leave the error for the explicit caller.
+      const changed = readFiles && /^文件“([^/\\\x00-\x1f\x7f]{1,255})”已变化，请重新复制$/u.exec(error?.message || error);
+      if (changed) {
+        undelivered = true;
+        return { fileError: translate("文件“{0}”已变化，请重新复制", changed[1]) };
+      }
       warn();
       setActive(false);
       revision = undefined; lastPayload = ""; lastPNG = undefined; undelivered = true;
@@ -228,6 +237,7 @@ export function shareClipboard({ connect, native, onStatus, setActive, interval 
     for (let attempt = 0; attempt < 50; attempt++) {
       if (attempt && (!visible || performance.now() >= deadline)) break;
       const result = await waitForSession(poll(false, true), signal);
+      if (result?.fileError) throw new Error(result.fileError);
       if (result === "busy") {
         await waitForSession(new Promise(resolve => setTimeout(resolve, 40)), signal);
         continue;

@@ -3253,6 +3253,7 @@
   "刷新 Tailscale 状态": "Cusboonaysii xaaladda Tailscale",
   "剪贴板中没有可粘贴的图片或文本": "Ma jiro sawir ama qoraal lagu dhejin karo sabuuradda koobiga",
   "剪贴板共享暂未完成。请检查文件和大小；若格式无法安全清理，可在设置→通用中明确允许原样传递，元数据可能保留。": "Wadaagista sabuuradda koobiga weli ma dhammaystirmin. Fadlan hubi faylka iyo cabbirkiisa; haddii qaabka aan si badbaado leh loo nadiifin karin, waxaad si cad uga oggolaan kartaa gudbinta sidii asalka ahayd gudaha Dejimaha → Guud, xogta hoose (metadata) way ku sii jiri kartaa.",
+  "文件“{0}”已变化，请重新复制": "Faylka “{0}” waa isbeddelay. Mar kale nuqul ka samee.",
   "剪贴板尚未同步，请重新复制后重试": "Sabuuradda koobiga weli lama waafajin, fadlan mar kale koobiyee oo isku day mar kale",
   "剪贴板读取失败，请重新打开新版 Cage 后重试": "Akhrinta sabuuradda koobiga way fashilantay, fadlan mar kale fur nooca cusub ee Cage oo isku day mar kale",
   "剪贴板连接尚未就绪": "Xiriirka sabuuradda koobigu weli diyaar ma aha",

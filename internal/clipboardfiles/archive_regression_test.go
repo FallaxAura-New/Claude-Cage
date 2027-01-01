@@ -31,7 +31,7 @@ func TestWriteRejectsConcurrentSameSizeFileEdit(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if _, e = f.WriteAt([]byte(strings.Repeat("b", 65536)), 65536); e != nil {
+			if _, e = f.WriteAt([]byte(strings.Repeat("b", len(original))), 0); e != nil {
 				t.Fatal(e)
 			}
 			if e = f.Close(); e != nil {
@@ -43,11 +43,30 @@ func TestWriteRejectsConcurrentSameSizeFileEdit(t *testing.T) {
 		}
 		return n, err
 	})
-	if err := Write(out, []string{path}); err == nil {
-		t.Fatal("reported success after selected file changed while being streamed")
-	}
+	err = Write(out, []string{path})
 	if !modified {
 		t.Fatal("test did not edit file")
+	}
+	if err == nil || !strings.Contains(err.Error(), "fixture.txt") || strings.Contains(err.Error(), filepath.Dir(path)) {
+		t.Fatalf("expected the changed filename without its host path, got %v", err)
+	}
+}
+
+func TestWriteReportsTruncatedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "changes.txt")
+	if err := os.WriteFile(path, make([]byte, 128<<10), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := writerFunc(func(p []byte) (int, error) {
+		if len(p) > 512 {
+			if err := os.Truncate(path, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return len(p), nil
+	})
+	if err := Write(out, []string{path}); err == nil || !strings.Contains(err.Error(), "changes.txt") {
+		t.Fatalf("expected the name of the truncated file, got %v", err)
 	}
 }
 

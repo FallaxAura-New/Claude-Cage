@@ -3253,6 +3253,7 @@
   "刷新 Tailscale 状态": "Actualizar estado de Tailscale",
   "剪贴板中没有可粘贴的图片或文本": "No hay ninguna imagen ni texto para pegar en el portapapeles",
   "剪贴板共享暂未完成。请检查文件和大小；若格式无法安全清理，可在设置→通用中明确允许原样传递，元数据可能保留。": "El intercambio del portapapeles no se completó. Comprueba los archivos y su tamaño; si el formato no puede limpiarse de forma segura, puedes permitir explícitamente la transferencia sin cambios en Configuración → General, teniendo en cuenta que los metadatos pueden conservarse.",
+  "文件“{0}”已变化，请重新复制": "El archivo «{0}» ha cambiado. Vuelve a copiarlo.",
   "剪贴板尚未同步，请重新复制后重试": "El portapapeles aún no está sincronizado; vuelve a copiar e inténtalo de nuevo",
   "剪贴板读取失败，请重新打开新版 Cage 后重试": "Error al leer el portapapeles; vuelve a abrir la nueva versión de Cage e inténtalo de nuevo",
   "剪贴板连接尚未就绪": "La conexión del portapapeles aún no está lista",

@@ -98,6 +98,10 @@ func (ft NativeFiles) ClipboardFiles(operation string, args []string) (map[strin
 	request.Header.Set("Content-Type", "application/x-tar")
 	response, err := client.HTTP.Do(request)
 	if err != nil {
+		var changed *clipboardfiles.SourceChangedError
+		if errors.As(err, &changed) {
+			return nil, changed
+		}
 		return nil, errors.New("剪贴板文件传递中断，请重新复制")
 	}
 	defer response.Body.Close()

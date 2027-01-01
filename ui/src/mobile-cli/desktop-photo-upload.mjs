@@ -142,7 +142,7 @@ export async function uploadDesktopPhoto({
         signal,
       });
       const received = Number.isFinite(reply?.received) ? reply.received : end;
-      onProgress?.(Math.min(1, received / bytes.length));
+      onProgress?.(Math.min(0.99, received / bytes.length), end === bytes.length);
     }
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     finishing = true;
@@ -157,8 +157,10 @@ export async function uploadDesktopPhoto({
     if (!finished) {
       void request(endpoint, { body: { op: "cancel", upload_id: uploadId } }).catch(() => {});
     }
-    if (finishing && !finished && (!error?.status || [408,409].includes(error.status) || error.status >= 500)) {
-      throw new UnconfirmedPhotoDelivery("Unconfirmed photo delivery", {cause:error});
+    // Once finish is sent, neither a lost reply nor a successful cancel
+    // tells us whether the guest has already pasted the image.
+    if (finishing && !finished && (!error?.status || [408, 409].includes(error.status) || error.status >= 500)) {
+      throw new UnconfirmedPhotoDelivery("Unconfirmed photo delivery", { cause: error });
     }
     throw error;
   }
@@ -189,13 +191,14 @@ export async function uploadDesktopPhotoBatch({
         bytes,
         request,
         signal,
-        onProgress: ratio => {
+        onProgress: (ratio, finishing) => {
           onUpdate?.({
             active: true,
             total,
             current: index + 1,
             completed,
             percent: Math.round(ratio * 100),
+            finishing,
             error: "",
             remaining: items.slice(index),
           });
@@ -206,18 +209,24 @@ export async function uploadDesktopPhotoBatch({
         await new Promise(resolve => setTimeout(resolve, settleMs));
       }
     } catch (error) {
-      if (signal?.aborted || error?.name === "AbortError") {
-        return { completed, remaining: items.slice(index), aborted: true, error: "" };
-      }
       const uncertain = error instanceof UnconfirmedPhotoDelivery;
-      const message = uncertain
-        ? mobileText("无法确认已添加图片“{0}”。请先查看远程对话；如未添加，请重新选择这张图片。", item.name || "photo")
-        : error?.status === 404
-        ? mobileText("这台电脑尚不支持手机相册传图，请更新电脑端 Cage。")
-        : (error?.message || mobileText("图片添加失败，请重试。"));
       const remaining = items.slice(uncertain ? index + 1 : index);
       const uncertainItem = uncertain ? item : undefined;
-      onUpdate?.({ active: false, total, current: index + 1, completed, percent: 0, error: message, remaining, uncertainItem });
+      if (signal?.aborted || error?.name === "AbortError") {
+        return { completed, remaining, aborted: true, error: "", uncertainItem };
+      }
+      let message;
+      if (uncertain) {
+        const name = item.name || "photo";
+        message = remaining.length
+          ? mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。“继续”只添加后面 {2} 张。若缺图，请连同后面的图片重新选择，新选择会替换剩余列表。", index + 1, name, remaining.length)
+          : mobileText("无法确认第 {0} 张“{1}”是否已添加，请先查看远程对话。若缺图，请重新选择这张图片。", index + 1, name);
+      } else {
+        message = error?.status === 404
+          ? mobileText("这台电脑尚不支持手机相册传图，请更新电脑端 Cage。")
+          : (error?.message || mobileText("图片添加失败，请重试。"));
+      }
+      onUpdate?.({ active: false, total, current: index + 1, completed, percent: 0, error: message, remaining, uncertain });
       return { completed, remaining, aborted: false, error: message, uncertainItem };
     }
   }

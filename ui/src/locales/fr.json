@@ -3253,6 +3253,7 @@
   "刷新 Tailscale 状态": "Actualiser l'état de Tailscale",
   "剪贴板中没有可粘贴的图片或文本": "Aucune image ni aucun texte à coller dans le presse-papiers",
   "剪贴板共享暂未完成。请检查文件和大小；若格式无法安全清理，可在设置→通用中明确允许原样传递，元数据可能保留。": "Le partage du presse-papiers n'est pas terminé. Vérifiez les fichiers et leur taille ; si le format ne peut pas être nettoyé en toute sécurité, vous pouvez autoriser explicitement le transfert brut dans Paramètres → Général (les métadonnées peuvent être conservées).",
+  "文件“{0}”已变化，请重新复制": "Le fichier « {0} » a changé. Copiez-le à nouveau.",
   "剪贴板尚未同步，请重新复制后重试": "Le presse-papiers n'est pas encore synchronisé ; copiez à nouveau puis réessayez",
   "剪贴板读取失败，请重新打开新版 Cage 后重试": "Échec de la lecture du presse-papiers ; rouvrez la nouvelle version de Cage puis réessayez",
   "剪贴板连接尚未就绪": "La connexion du presse-papiers n'est pas encore prête",

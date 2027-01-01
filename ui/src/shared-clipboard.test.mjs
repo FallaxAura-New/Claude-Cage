@@ -515,6 +515,30 @@ test("a replaced host clipboard drops a file selection that was never pasted", a
   } finally { f.controller.dispose(); }
 });
 
+test("a changed host file stops paste, identifies the file and permits a fresh copy", async t => {
+  const f = fixture({ deferFiles: true });
+  t.after(() => f.controller.dispose());
+  await settle();
+  f.host({ files: "pending" });
+  await f.controller.poll();
+  const message = "文件“report.txt”已变化，请重新复制";
+  let rejectRead;
+  f.readDelay(new Promise((_, reject) => { rejectRead = reject; }));
+  const paste = assert.rejects(f.controller.sync(), { message });
+  await settle();
+  // A visibility poll can join the same read while a large file is sent.
+  f.controller.setVisible(false);
+  f.controller.setVisible(true);
+  rejectRead(new Error(message));
+  await paste;
+  assert.deepEqual(f.notices, []);
+  assert.equal(f.sent.some(value => value.files), false);
+  f.readDelay(null);
+  f.host({ files: "fresh" });
+  await f.controller.sync();
+  assert.deepEqual(f.sent.at(-1), { files: "fresh" });
+});
+
 test("a guest copy reaches the host while host files wait for a paste", async () => {
   const f = fixture({ deferFiles: true });
   try {

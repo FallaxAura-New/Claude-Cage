@@ -96,16 +96,28 @@ func validName(name string) bool {
 		!strings.ContainsFunc(name, func(r rune) bool { return r < 32 || r == 127 })
 }
 
+// SourceChangedError identifies the affected file without exposing its host path.
+type SourceChangedError struct{ Name string }
+
+func (e *SourceChangedError) Error() string {
+	return "文件“" + e.Name + "”已变化，请重新复制"
+}
+
+func sameSource(before, after os.FileInfo) bool {
+	return os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
 func Write(output io.Writer, paths []string) error {
 	if len(paths) == 0 || len(paths) > SelectionLimit {
 		return errors.New("请选择 1 至 100 个文件或文件夹")
 	}
 	writer := tar.NewWriter(output)
 	names := map[string]bool{}
-	for _, selected := range paths {
+	for _, original := range paths {
 		// Dir(path) treats a trailing separator as part of the directory
 		// itself. Remove only those separators so Rel keeps the selected
 		// folder name as the archive root, without rewriting other parts.
+		selected := original
 		for len(selected) > len(filepath.VolumeName(selected))+1 && os.IsPathSeparator(selected[len(selected)-1]) {
 			selected = selected[:len(selected)-1]
 		}
@@ -115,7 +127,7 @@ func Write(output io.Writer, paths []string) error {
 		}
 		names[name] = true
 		err := filepath.Walk(selected, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
+			if err != nil || (path == selected && selected != original && !info.IsDir()) {
 				return errors.New("无法读取所选剪贴板文件")
 			}
 			if !(info.Mode().IsRegular() || info.IsDir()) || info.Size() > FileLimit {
@@ -136,25 +148,33 @@ func Write(output io.Writer, paths []string) error {
 			if !info.Mode().IsRegular() {
 				return nil
 			}
+			changed := &SourceChangedError{Name: info.Name()}
+			if !validName(changed.Name) {
+				changed.Name = name
+			}
 			file, err := os.Open(path)
+			if os.IsNotExist(err) {
+				return changed
+			}
 			if err != nil {
 				return errors.New("无法读取所选剪贴板文件")
 			}
 			defer file.Close()
 			after, err := file.Stat()
-			if err != nil || !os.SameFile(info, after) || after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
-				return errors.New("文件已变化，请重新复制")
+			if err != nil || !sameSource(info, after) {
+				return changed
 			}
-			if _, err = io.CopyN(writer, file, info.Size()); err != nil {
-				return err
+			_, copyErr := io.CopyN(writer, file, info.Size())
+			if copyErr != nil && copyErr != io.EOF {
+				return copyErr
 			}
-			after, err = file.Stat()
-			current, pathErr := os.Stat(path)
-			if err != nil || pathErr != nil || !os.SameFile(info, current) ||
-				after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
-				return errors.New("文件已变化，请重新复制")
+			// A short read may mean the source was truncated. Check the
+			// original path without following a replacement symlink.
+			current, err := os.Lstat(path)
+			if err != nil || !sameSource(info, current) {
+				return changed
 			}
-			return nil
+			return copyErr
 		})
 		if err != nil {
 			return err

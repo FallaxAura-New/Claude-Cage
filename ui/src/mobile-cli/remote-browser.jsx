@@ -297,6 +297,7 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
   // separate frame token changes on resize and protects input coordinates.
   const login = desktop && frame?.window === "login";
   const focus = desktop && frame?.password && !login ? "" : frame?.focus || "";
+  const canAddPhoto = frame?.photo_upload_supported && !login && focus && !state.busy && !photoUpload?.active;
   const typing = !!focus && keyboard === focus;
   const hostname = tool === "claude" && frame ? remoteHost(frame.url) : "";
   useEffect(() => {
@@ -351,7 +352,7 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
     // Only its current owner may clear progress or refresh the display.
     if (photoAbort.current !== controller) return;
     photoAbort.current = null;
-    if (result.completed > 0) controls.current?.nudge?.();
+    if (result.completed > 0 || result.uncertainItem) controls.current?.nudge?.();
     if (!result.error) setPhotoUpload(null);
   };
   const onPickPhotos = event => {
@@ -449,9 +450,11 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
       <div className={photoUpload.error ? "remote-upload-bar error" : "remote-upload-bar"} role={photoUpload.error ? "alert" : "status"}>
         <div className="remote-upload-copy">
           <span>
-            {photoUpload.active
-              ? mobileText("正在添加图片 ({0}/{1}) · {2}%", photoUpload.current, photoUpload.total, photoUpload.percent)
-              : photoUpload.error}
+            {photoUpload.finishing
+              ? mobileText("正在确认第 {0} 张图片。取消后请先核对远程对话。", photoUpload.current)
+              : photoUpload.active
+                ? mobileText("正在添加图片 ({0}/{1}) · {2}%", photoUpload.current, photoUpload.total, photoUpload.percent)
+                : photoUpload.error}
           </span>
           {photoUpload.active && (
             <div className="remote-upload-track" aria-hidden="true">
@@ -460,11 +463,18 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
           )}
         </div>
         {photoUpload.active ? (
-          <button type="button" className="action" onClick={() => { photoAbort.current?.abort(); setPhotoUpload(null); }}>{mobileText("取消")}</button>
+          <button type="button" className="action" onClick={() => {
+            photoAbort.current?.abort();
+            photoAbort.current = null;
+            setPhotoUpload(null);
+          }}>{mobileText("取消")}</button>
         ) : (
           <>
             {photoUpload.remaining?.length > 0 && (
-              <button type="button" className="action" onClick={() => void startPhotoBatch(photoUpload.remaining)}>{mobileText("重试")}</button>
+              <button type="button" className="action" disabled={!canAddPhoto}
+                onClick={() => void startPhotoBatch(photoUpload.remaining)}>
+                {photoUpload.uncertain ? mobileText("继续") : mobileText("重试")}
+              </button>
             )}
             <Tool label={mobileText("关闭提示")} icon={X} onClick={() => setPhotoUpload(null)} />
           </>
@@ -500,7 +510,7 @@ export function RemoteDisplay({visible, covered, drawerOpen, onBack, onReopen, i
           <Tool
             label={focus ? mobileText("添加图片") : mobileText("请先点击对话输入框后再添加图片")}
             icon={ImagePlus}
-            disabled={!frame || !focus || state.busy || photoUpload?.active}
+            disabled={!canAddPhoto}
             onClick={() => photoInput.current?.click()}
           />
         )}
