@@ -32,13 +32,26 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CageVersion' "$plist")" != "$version
 fi
 # The build's own signature shows the App arrived complete and unchanged.
 codesign --verify --deep --strict "$source_app"
-if [[ -n "$(find "$source_app" -type l -print -quit)" ]]; then echo 'The App contains symbolic links; review it before signing.' >&2; exit 1; fi
+# build-app.sh exposes the CLI to third-party apps through one relative link.
+# Check its literal target as well as the file, before touching the bundle.
+check_links() (
+  cd "$1" || exit 1
+  launcher=./Contents/Resources/cage-claude
+  unexpected="$(find . -type l ! -path "$launcher" -print -quit)" || exit 1
+  [[ -z "$unexpected" ]] || exit 1
+  if [[ -L "$launcher" ]]; then
+    [[ -f ./Contents/Resources/cage && -x ./Contents/Resources/cage ]] || exit 1
+    readlink -n "$launcher" | cmp -s - <(printf 'cage')
+  fi
+)
+check_links "$source_app" || { echo 'The App contains unexpected symbolic links.' >&2; exit 1; }
 
 mkdir -p _output
 stage="$(mktemp -d "$PWD/_output/resign.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Cage.app"
 ditto "$source_app" "$bundle"
+check_links "$bundle" || { echo 'The staged App contains unexpected symbolic links.' >&2; exit 1; }
 chmod -R u+w "$bundle"
 xattr -cr "$bundle"
 
