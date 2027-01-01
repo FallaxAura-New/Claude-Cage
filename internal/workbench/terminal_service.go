@@ -833,6 +833,8 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		conversation.TerminalID = session.id
 		if saveErr := writePrivate(mobileRecordPath(s.profile, conversation.ID), conversation); saveErr != nil {
 			err = saveErr
+		} else if sharedRecord != nil && sharedRecord.TerminalID != "" && sharedRecord.TerminalID != session.id {
+			s.detachManualConversation(sharedRecord)
 		}
 		s.mobileCLI.mu.Unlock()
 		if err != nil {
