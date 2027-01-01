@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 	"github.com/klauspost/compress/gzip"
 )
 
@@ -106,18 +106,18 @@ func (s *Server) usage() *tokenUsageService {
 }
 
 func (u *tokenUsageService) load() (tokenUsageState, error) {
-	state := tokenUsageState{Enabled: true}
-	data, err := os.ReadFile(u.file)
-	if os.IsNotExist(err) {
-		return state, nil
+	defaults := tokenUsageState{Enabled: true}
+	state, err := desktopclient.ReadProfileJSON(u.file, defaults)
+	if errors.Is(err, desktopclient.ErrInvalidProfileJSON) {
+		return tokenUsageState{}, errors.New("本地用量统计格式无效，原文件已保留")
 	}
 	if err != nil {
-		return state, errors.New("无法读取本地用量统计")
+		return tokenUsageState{}, errors.New("无法读取本地用量统计")
 	}
-	if json.Unmarshal(data, &state) != nil {
-		return state, errors.New("本地用量统计格式无效，原文件已保留")
+	if state == nil {
+		return defaults, nil
 	}
-	return state, nil
+	return *state, nil
 }
 
 func (s *Server) tokenUsageAvailable() bool {
