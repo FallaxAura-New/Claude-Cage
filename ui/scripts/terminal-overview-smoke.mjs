@@ -154,10 +154,17 @@ try {
   await home.fill("https://example.org/pending");
   // Keep the page open and delay the refresh that normally follows a save.
   const refresh = Promise.withResolvers();
-  await page.route("**/api/proxy", async route => { await refresh.promise; return route.fallback(); });
+  const lateRefresh = Promise.withResolvers();
+  let proxyReads = 0;
+  await page.route("**/api/proxy", async route => {
+    // Let the poll finish, but hold the panel's refresh across the next save.
+    await (++proxyReads === 2 ? lateRefresh : refresh).promise;
+    return route.fallback();
+  });
   await save.click();
   await save.waitFor({ state: "hidden" });
   assert.equal(await limit.inputValue(), "1", "the saved limit must apply before the proxy responds");
+  assert.equal(await disconnect.isChecked(), true, "the saved switch must apply before the proxy responds");
   refresh.resolve();
   assert.equal(state.saves.at(-1)?.close_host_terminals_on_disconnect, true);
   assert.equal(state.saves.at(-1)?.max_terminals, 1);
@@ -167,6 +174,9 @@ try {
   Object.assign(state.settings, { max_terminals: 5, close_host_terminals_on_disconnect: false });
   state.status.job = { id: "agent-settings", kind: "settings", running: false };
   await page.waitForFunction(() => document.querySelector(".settings-number-input")?.value === "5");
+  lateRefresh.resolve();
+  await page.waitForResponse("**/api/status");
+  assert.equal(await limit.inputValue(), "5", "a late refresh must not roll back the newer settings");
   assert.equal(await disconnect.isChecked(), false);
   assert.equal(await save.count(), 0);
   assert.equal(await home.inputValue(), "https://example.org/pending");

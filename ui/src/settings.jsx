@@ -245,7 +245,7 @@ export function SettingsPanel({
     if (!failed || job.settings_saved) {
       // A separate draft can keep the panel mounted after this save.
       setDraft(withoutTerminalSettings);
-      onSaved(pendingJob.maxTerminals);
+      onSaved(pendingJob.terminalSettings);
     }
     if (failed) {
       setStaticDraftOffer(job.recovery === "static-ip-draft-available");
@@ -287,7 +287,11 @@ export function SettingsPanel({
     try {
       const result = await api(path, payload);
       if (!result?.id) throw new Error(tr("操作未返回任务编号，请核对状态后重试。"));
-      setPendingJob({ path, id: result.id, previousId: status.job?.id, maxTerminals: payload.max_terminals });
+      const terminalSettings = {};
+      for (const key of ["max_terminals", "close_host_terminals_on_disconnect"]) {
+        if (payload[key] !== undefined) terminalSettings[key] = payload[key];
+      }
+      setPendingJob({ path, id: result.id, previousId: status.job?.id, terminalSettings });
     } catch (e) {
       setPendingJob(null);
       setError(e.message);

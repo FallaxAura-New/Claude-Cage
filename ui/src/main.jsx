@@ -717,8 +717,12 @@ function App() {
   const desktopFiles = useDesktopFiles(Boolean(status?.ready), notify, nativeDesktops, windowVisible);
   const downloads = [...(browser.downloads || []), ...desktopFiles.downloads];
   useDownloadNotifications(downloads, notify, Boolean(browser.uploads?.length || desktopFiles.uploads.length));
+  const settingsRevision = useRef(0);
   const refreshSettings = async () => {
+    const revision = ++settingsRevision.current;
     const results = await Promise.allSettled([api("/settings"), api("/proxy")]);
+    // A job poll and the settings panel can refresh the same save concurrently.
+    if (revision !== settingsRevision.current) return;
     if (results[0].status === "fulfilled") setSettings(results[0].value);
     else notify(results[0].reason.message);
     if (results[1].status === "fulfilled") setProxy(results[1].value);
@@ -3021,9 +3025,9 @@ function App() {
           workspace={workspace}
           initialSection={settingsSection}
           onClose={() => setSettingsOpen(false)}
-          onSaved={maxTerminals => {
-            // The terminal menu can reopen before the settings and proxy reads finish.
-            if (maxTerminals !== undefined) setSettings(previous => ({ ...previous, max_terminals: maxTerminals }));
+          onSaved={(terminalSettings = {}) => {
+            // The panel and terminal menu can be used before the refresh finishes.
+            if (Object.keys(terminalSettings).length) setSettings(previous => ({ ...previous, ...terminalSettings }));
             return refreshSettings();
           }}
           onBrowserHome={next => setSettings(previous => ({ ...previous, ...next }))}
