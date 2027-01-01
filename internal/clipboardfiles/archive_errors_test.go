@@ -35,10 +35,9 @@ func TestCopyKeepsRejectedDestinationName(t *testing.T) {
 	if err := os.Mkdir(source, 0700); err != nil {
 		t.Fatal(err)
 	}
-	// A colon is a valid filename on POSIX, but intentionally disallowed
-	// by the cross-platform clipboard destination.
-	if err := os.WriteFile(filepath.Join(source, "nested:report"), []byte("contents"), 0600); err != nil {
-		t.Skipf("source filesystem does not support colon: %v", err)
+	// validName rejects DEL. A colon would instead name a stream on NTFS.
+	if err := os.WriteFile(filepath.Join(source, "nested\x7freport"), []byte("contents"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "owned-cache")
 	files, err := copyFiles([]string{source}, func() (string, error) {
