@@ -280,3 +280,66 @@ test("an overflow marks the gap, while an older server's replay is treated as fr
   );
   f.view.close();
 });
+
+for (const mode of ["gap", "reset"]) {
+  test(`a pending ${mode} survives another hide before xterm can paint it`, (t) => {
+    const f = fixture(t);
+    try {
+      f.view.setVisible(true);
+      const first = f.sockets.at(-1);
+      first.open();
+      first.message({
+        type: "replay",
+        start: 0,
+        end: 0,
+        generation: "g",
+        lease: "one",
+      });
+      first.message(Buffer.from("old output"));
+      assert.equal(f.pending.length, 1, "xterm write still in flight");
+      f.view.setVisible(false);
+      f.view.setVisible(true);
+      const gap = f.sockets.at(-1);
+      gap.open();
+      gap.message({
+        type: "replay",
+        start: 100,
+        end: 104,
+        generation: "g",
+        lease: "two",
+        [mode]: true,
+      });
+      assert.deepEqual(
+        f.restored,
+        [],
+        "queued restoration cannot paint while old xterm write is pending",
+      );
+      f.view.setVisible(false);
+      assert.deepEqual(gap.sent.at(-1), { type: "pause", position: 100 });
+      f.flush();
+      f.view.setVisible(true);
+      const resumed = f.sockets.at(-1);
+      resumed.open();
+      resumed.message({
+        type: "replay",
+        start: 100,
+        end: 104,
+        generation: "g",
+        lease: "three",
+      });
+      resumed.message(Buffer.from("tail"));
+      f.flush();
+      assert.deepEqual(
+        f.restored,
+        [mode],
+        "restore the screen before resumed output",
+      );
+      assert.equal(
+        Buffer.concat(f.written.map((x) => x.bytes)).toString(),
+        "old outputtail",
+      );
+    } finally {
+      f.view.close();
+    }
+  });
+}
