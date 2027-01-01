@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -359,6 +360,17 @@ func TestHostTerminalCloseOnDisconnectAndMaxTerminalsPreferences(t *testing.T) {
 		saved.MaxTerminals != 24 || s.maxTerminals() != 24 {
 		t.Fatalf("terminal preferences not saved: err=%v saved=%+v max=%d", err, saved, s.maxTerminals())
 	}
+	reloaded := &Server{profile: s.profile}
+	t.Cleanup(reloaded.terminals.close)
+	if err := reloaded.loadWorkbenchPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	for range saved.MaxTerminals {
+		startControlledRequest(t, &reloaded.terminals, terminalRequest{}, "shell")
+	}
+	if err := reloaded.terminals.canStart(); !errors.Is(err, errTerminalLimit) {
+		t.Fatalf("reloaded limit was not enforced: %v", err)
+	}
 	// A client predating both fields preserves the saved values.
 	var legacy map[string]any
 	if err := json.Unmarshal(data, &legacy); err != nil {
@@ -387,6 +399,68 @@ func TestHostTerminalCloseOnDisconnectAndMaxTerminalsPreferences(t *testing.T) {
 		if _, ok := s.proposed(w, req); ok {
 			t.Fatalf("invalid max_terminals=%d was accepted", invalid)
 		}
+	}
+}
+
+func TestSettingsSaveKeepsConcurrentTerminalChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		value       any
+		wantLimit   int
+		wantClose   bool
+	}{
+		{"legacy", "", nil, 16, true},
+		{"disable", "close_host_terminals_on_disconnect", false, 16, false},
+		{"limit", "max_terminals", 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			view := parityDecode[map[string]any](t, parityUI(t, s, "GET", "/api/settings", nil, 200))
+			delete(view, "max_terminals")
+			delete(view, "close_host_terminals_on_disconnect")
+			view["clock_12_hour"] = true
+			if tc.field != "" {
+				view[tc.field] = tc.value
+			}
+			data := parityJSON(t, view)
+
+			// Let an Agent save finish after the desktop has started reading JSON.
+			reader, writer := io.Pipe()
+			defer writer.Close()
+			r := httptest.NewRequest("POST", "/api/settings", reader)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer reader.Close()
+				s.saveSettings(w, r)
+			}()
+			if _, err := writer.Write(data[:1]); err != nil {
+				t.Fatal(err)
+			}
+			patch := map[string]any{"max_terminals": 16, "close_host_terminals_on_disconnect": true}
+			parityUI(t, s, "POST", "/api/agent/settings", map[string]any{"patch": patch}, 200)
+			if job := awaitJobIdle(t, &s.jobs); !job.SettingsSaved || job.Error != "" {
+				t.Fatalf("Agent save: saved=%t error=%q", job.SettingsSaved, job.Error)
+			}
+			if _, err := writer.Write(data[1:]); err != nil {
+				t.Fatal(err)
+			}
+			writer.Close()
+			awaitJobSignal(t, done)
+			if w.Code != http.StatusOK {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if job := awaitJobIdle(t, &s.jobs); !job.SettingsSaved || job.Error != "" {
+				t.Fatalf("desktop save: saved=%t error=%q", job.SettingsSaved, job.Error)
+			}
+
+			got := parityDecode[Settings](t, parityUI(t, s, "GET", "/api/settings", nil, 200))
+			if !got.Clock12Hour || got.MaxTerminals != tc.wantLimit || got.CloseHostTerminalsOnDisconnect != tc.wantClose {
+				t.Fatalf("after desktop save: clock=%t, limit=%d, close=%t", got.Clock12Hour, got.MaxTerminals, got.CloseHostTerminalsOnDisconnect)
+			}
+		})
 	}
 }
 
