@@ -27,7 +27,7 @@ export function EnvironmentStorage({ status, onConfirm }) {
       setLocation(next);
       if (pending) {
         setPending(null);
-        if (job?.id === pending.id && job.error) setError(job.error);
+        if (job?.id === pending.id && (job.error || job.canceled)) setError(job.error || "操作已取消");
         else if (job?.id === pending.id || next.directory && next.directory === pending.path) { setDirectory(""); setError(""); }
         else setError("操作已结束，请核对当前环境目录后重试。");
       }
