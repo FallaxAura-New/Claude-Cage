@@ -239,6 +239,8 @@ try {
     } else {
         [IO.File]::WriteAllText((Join-Path $app 'DEVELOPMENT-BUILD.txt'), "Unsigned development build. Automatic update installation is disabled. Windows 10/11 runtime acceptance is still required.`n")
     }
+    # Use the identical signed backend without requiring symlink privileges.
+    Copy-Item -LiteralPath (Join-Path $resources 'cage.exe') -Destination (Join-Path $resources 'cage-claude.exe')
     Assert-WindowsQemuRuntime $qemuTarget -Firmware
     try { Assert-WindowsWorkbench $app }
     catch {

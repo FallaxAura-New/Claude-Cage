@@ -102,6 +102,21 @@ class DownloadSaveTests(unittest.TestCase):
         self.assertLessEqual(len(second['name'].encode('utf-8')), 255)
         self.assertEqual(Path(second['path']).read_bytes(), payload)
 
+    def test_existing_long_names_can_be_deduplicated(self):
+        for name in ('a' * 251 + '.txt', '图' * 83 + 'ab.txt', 'b' * 255):
+            with self.subTest(name=name):
+                self.source.write_bytes(b'original')
+                first = self.copy(name)
+                self.assertEqual(first['name'], name)
+                self.source.write_bytes(b'new contents')
+                second = self.copy(name)
+                self.assertNotEqual(second['name'], name)
+                self.assertLessEqual(len(second['name'].encode('utf-8')), 255)
+                suffix = ' (1).txt' if name.endswith('.txt') else ' (1)'
+                self.assertTrue(second['name'].endswith(suffix))
+                self.assertEqual(Path(first['path']).read_bytes(), b'original')
+                self.assertEqual(Path(second['path']).read_bytes(), b'new contents')
+
     def test_zip_container_distinguishes_ooxml_epub_odf_and_plain_zip(self):
         cases = [
             ('doc_export', self._make_zip([('[Content_Types].xml', b'<Types/>', zipfile.ZIP_DEFLATED), ('word/document.xml', b'<w/>', zipfile.ZIP_DEFLATED)]), 'doc_export.docx'),

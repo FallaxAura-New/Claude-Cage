@@ -4,6 +4,7 @@ import {
   createSessionBootstrapper,
   resolveDesktopEditTarget,
   resolveTextTransferTarget,
+  saveRename,
   supersedeDialog,
 } from "./workbench-dialog-state.mjs";
 
@@ -15,6 +16,35 @@ test("supersedeDialog resolves previous dialog with false to avoid deadlocked ca
   const active = supersedeDialog(first, second);
   assert.equal(active, second);
   assert.deepEqual(outcomes, [false]);
+});
+
+test("rename failures keep the draft, and only its own request can close it", async () => {
+  let draft = { id: "session-a", title: "First" };
+  const setRename = (next) => {
+    draft = typeof next === "function" ? next(draft) : next;
+  };
+
+  await saveRename(draft, setRename, () => {
+    throw new Error("offline");
+  });
+  assert.equal(draft.saving, false);
+  assert.equal(draft.title, "First");
+  assert.equal(draft.error, "offline");
+
+  for (const fail of [false, true]) {
+    const request = saveRename(draft, setRename, async () => {
+      if (fail) throw new Error("offline");
+    });
+    assert.equal(draft.saving, true);
+    assert.equal(draft.error, "");
+    const replacement = { id: draft.id, title: "Newer" };
+    draft = replacement;
+    await request;
+    assert.equal(draft, replacement);
+  }
+
+  await saveRename(draft, setRename, async () => {});
+  assert.equal(draft, null);
 });
 
 test("resolveDesktopEditTarget and resolveTextTransferTarget route to plugin desktop when open", () => {

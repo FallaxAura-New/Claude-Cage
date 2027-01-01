@@ -33,6 +33,13 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 		},
 		httpsHosts: []string{"dl.google.com"},
 	},
+	"edge-app": {
+		appID: "edge",
+		digests: []string{
+			"10fa724a061efb5001c387721e7e52a9c92e243f55ebd73148e048f991e39204", // 0.1.0 linux-x64
+		},
+		httpsHosts: []string{"packages.microsoft.com"},
+	},
 	"firefox-app": {
 		appID: "firefox",
 		digests: []string{
@@ -54,6 +61,7 @@ var reviewedDesktopApps = map[string]desktopAppReview{
 			"6bb9f74d083e7cf6051491f5f4c16d7004d1b2af85759197d1cb32047a4a2d1e", // 0.1.0
 			"bb98aab794de583f07cf55eaaa4dafbbc3c11652e78e15e4830202fdcae502d3", // 0.1.1
 			"ef97c92feeed39e70b9ae3319aafa1ac0c36b6e4efe599df204288ebd4a10a6c", // 0.1.2
+			"238ad7068ad035d2d907c15d9d959c6d2902e8868db0ac797a57ed90adbea45b", // 0.1.4
 		},
 		httpsHosts: []string{"antigravity-hub-auto-updater-974169037036.us-central1.run.app", "storage.googleapis.com"},
 	},

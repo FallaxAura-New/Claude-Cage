@@ -448,7 +448,10 @@ def history_row(line):
         row = json.loads(line)
     except ValueError:
         return None
-    return row if isinstance(row, dict) and not row.get("isSidechain") else None
+    if not isinstance(row, dict):
+        return None
+    # An ignored sidechain is still a readable row, unlike a lost boundary.
+    return {} if row.get("isSidechain") else row
 
 
 def message_image(block):
@@ -509,7 +512,7 @@ def read_message_image(config, session_id, reference, offset, length):
 def transcript(path, *, origin="t"):
     turns, seen, workspace, custom_title, auto_title = [], set(), "", "", ""
     if not path or not path.is_file() or path.is_symlink():
-        return turns, workspace, "", seen, False
+        return turns, workspace, "", seen, False, None
     turn, shortened = None, False
     with path.open("rb") as stream:
         while (line := read_history_line(stream, display=True)) != "":
@@ -518,6 +521,10 @@ def transcript(path, *, origin="t"):
                 continue
             row = history_row(line)
             if not row:
+                # A malformed complete line might be a new prompt. A partial
+                # line at EOF can still be in the middle of a write.
+                if row is None and line.endswith("\n") and line.strip():
+                    turn, shortened = None, True
                 continue
             workspace = row.get("cwd") or workspace
             if row.get("type") == "custom-title":
@@ -564,7 +571,8 @@ def transcript(path, *, origin="t"):
                     continue
                 value = turn["text"] + ("\n\n" if turn["text"] else "") + text
                 turn["text"], turn["truncated"] = clip_text(value, REPLY_LIMIT), len(value.encode()) > REPLY_LIMIT
-    return turns, workspace, custom_title or auto_title, seen, shortened
+    # Visible history can survive a damaged tail with no target for live text.
+    return turns, workspace, custom_title or auto_title, seen, shortened, turn
 
 
 def connection_states():
@@ -602,13 +610,15 @@ def observed_status(config, session_id, status):
 def view(config, session_id, path=None):
     connection, state = connection_for(session_id, config)
     path = path or session_transcript(config, session_id)
-    turns, workspace, title, received, shortened = transcript(path)
+    turns, workspace, title, received, shortened, turn = transcript(path)
     native_history = bool(turns)
     # The target creates a JSONL header before writing the resumed history.
     # Keep showing the frozen source until that first target turn is readable.
     if not native_history and (frozen := frozen_transcript(state)):
         path = frozen
-        turns, workspace, title, received, shortened = transcript(path, origin="f")
+        turns, workspace, title, received, frozen_shortened, frozen_turn = transcript(path, origin="f")
+        if not shortened:
+            shortened, turn = frozen_shortened, frozen_turn
     has_history = bool(turns)
     if connection and any(sent["id"] in received for sent in state.get("sent", [])):
         # The hook holding this lock may be stopped with the rest of the
@@ -629,27 +639,28 @@ def view(config, session_id, path=None):
     queued_title = ""
     for sent in state.get("sent", []):
         if sent["id"] not in known:
-            turns.append({"id": sent["id"], "prompt": sent["text"], "text": "", "status": "interrupted" if sent.get("interrupted") else "queued"})
+            # A manual /resume cannot receive the old channel's queue.
+            interrupted = sent.get("interrupted") or managed_status == "exited"
+            turn = {"id": sent["id"], "prompt": sent["text"], "text": "", "status": "interrupted" if interrupted else "queued"}
+            turns.append(turn)
             if not queued_title and isinstance(sent.get("text"), str) and sent["text"].strip():
                 queued_title = sent["text"][:40]
-    display = state.get("display")
-    if turns and display and state.get("busy") and display.get("text"):
-        text = display["text"]
-        if not turns[-1]["text"].endswith(text):
-            turns[-1]["text"] = clip_text((turns[-1]["text"] + "\n\n" + text).strip(), REPLY_LIMIT)
-    if turns:
+    if turn is not None:
+        display = state.get("display")
+        if display and state.get("busy") and display.get("text") and not external:
+            text = display["text"]
+            if not turn["text"].endswith(text):
+                turn["text"] = clip_text((turn["text"] + "\n\n" + text).strip(), REPLY_LIMIT)
         if state.get("account_failure"):
-            turns[-1]["status"] = "failed"
+            turn["status"] = "failed"
         elif state.get("stopped"):
-            turns[-1]["status"] = "stopped"
+            turn["status"] = "stopped"
         elif managed and state.get("busy"):
-            turns[-1]["status"] = "running"
-        elif not running and turns[-1]["status"] == "queued":
-            turns[-1]["status"] = "interrupted"
+            turn["status"] = "running"
         approvals = state.get("approvals", [])
         if managed and approvals:
-            turns[-1]["status"] = "running"
-            turns[-1]["approval"] = {key: value for key, value in approvals[0].items() if key != "relay_id"}
+            turn["status"] = "running"
+            turn["approval"] = {key: value for key, value in approvals[0].items() if key != "relay_id"}
     shortened = shortened or any(turn.get("prompt_truncated") for turn in turns)
     if len(turns) > 1 and len(json.dumps(turns, ensure_ascii=False).encode()) > HISTORY_LIMIT:
         # Count the newest complete turns without repeatedly encoding the
@@ -820,7 +831,11 @@ def discover(request):
             if isinstance(entry, list) and len(entry) == 4 and entry[0] == sig and entry[3] == SUMMARY_CACHE_VERSION:
                 workspace, title = entry[1], entry[2]
             else:
-                workspace, title = history_summary(source, display=True)
+                try:
+                    workspace, title = history_summary(source, display=True)
+                except FileNotFoundError:
+                    current.discard(key)
+                    continue
                 summaries[key] = [sig, workspace, title, SUMMARY_CACHE_VERSION]
                 changed = True
             if not any(workspace_within(workspace, root) for root in allowed):
@@ -885,7 +900,7 @@ def hook(connection):
             # The same terminal now serves an empty session. An older handoff
             # must not replay its frozen history or trigger a quota switch here.
             for key in ("resume_task", "resume_transcript", "account_resume", "account_failure", "stopped",
-                        "busy", "pending_send", "display", "approvals"):
+                        "busy", "pending_send", "display", "approvals", "sent"):
                 state.pop(key, None)
         state["updated_at"] = time.time()
         state["cli_id"] = session_id

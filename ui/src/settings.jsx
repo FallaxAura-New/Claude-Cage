@@ -12,6 +12,7 @@ import { shortcut, usesControl } from "./platform.mjs";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
+  Unplug,
   ChevronDown,
   Globe2,
   Clock3,
@@ -28,7 +29,8 @@ import {
   Archive,
   Info,
 } from "lucide-react";
-import { api } from "./api";
+import { api, nativeAvailable } from "./api";
+import { ThirdPartySettings } from "./third-party-settings";
 import { useSubmittedJob } from "./use-submitted-job";
 import "./settings.css";
 import { SafetyMessage } from "./safety-message";
@@ -103,6 +105,7 @@ const sectionGroups = [
     ["keyboard", "通用", Settings],
     ["appearance", "外观", Palette],
     ["notifications", "通知", Bell],
+    ["third-party", "第三方接入", Unplug],
     ["mobile", "远程连接", Smartphone],
   ],
   [
@@ -114,6 +117,7 @@ const sectionGroups = [
 ];
 export function SettingsPanel({
   notificationPreferences,
+  claudeAccounts,
   current,
   status,
   workspace = "",
@@ -150,6 +154,7 @@ export function SettingsPanel({
   const homeChanged = draft.browser_home_url !== current.browser_home_url;
   // None of these editors is submitted by the settings footer.
   const hasSeparateDraft = homeChanged || accountDirty || proxyDirty || resourceDirty;
+  const localDesktop = nativeAvailable() && !isRemoteClient();
   const localMacVM = Boolean(status.local_vm_storage) && !isRemoteClient() && getClientContext().server_platform === "darwin";
   const settingsSnapshot = (value) => {
     const copy = {
@@ -367,7 +372,7 @@ export function SettingsPanel({
           {sectionGroups.map((group, groupIndex) => (
             <div className="settings-nav-group" key={groupIndex}>
               {groupIndex > 0 && <div className="settings-nav-divider" aria-hidden="true" />}
-              {group.map(([id, label, Icon]) => (
+              {group.filter(([id]) => id !== "third-party" || localDesktop).map(([id, label, Icon]) => (
                 <button
                   key={id}
                   className={section === id ? "selected" : ""}
@@ -387,6 +392,7 @@ export function SettingsPanel({
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : "settings-content"} ref={contentRef}>
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings preferences={notificationPreferences} />}
+          {section === "third-party" && localDesktop && <ThirdPartySettings key={getClientContext().connection_id} accounts={claudeAccounts} />}
           {section === "about" && <AboutSettings />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}

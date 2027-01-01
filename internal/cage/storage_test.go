@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/storagepath"
 )
@@ -123,6 +124,57 @@ func TestStorageRefusesBusyAndRollsBackCancelledCopy(t *testing.T) {
 	if _, err := MoveStorage(context.Background(), profile, target, storageExpectation(t, profile), nil); err != nil {
 		t.Fatal("retry after cancellation:", err)
 	}
+}
+
+func TestStorageMoveRollsBackSameSizeSourceChange(t *testing.T) {
+	profile, root := newStorageFixture(t)
+	disk := filepath.Join(profile, "state", "lima", "vm", "disk")
+	target := filepath.Join(root, "new")
+	payload := bytes.Repeat([]byte("a"), 2<<20)
+	writeStorageFixture(t, disk, payload)
+	before, err := os.Stat(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := storageExpectation(t, profile)
+	changed := false
+	_, err = MoveStorage(context.Background(), profile, target, original, func(copied, total int64) {
+		if changed || copied == 0 || copied == total {
+			return
+		}
+		changed = true
+		// Edit a byte already copied, then one not yet read. A copy mixing
+		// the old first byte and the new last byte never existed on disk.
+		f, err := os.OpenFile(disk, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range []int{0, len(payload) - 1} {
+			payload[i] = 'b'
+			if _, err := f.WriteAt(payload[i:i+1], int64(i)); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		changedTime := before.ModTime().Add(5 * time.Second)
+		if err := os.Chtimes(disk, changedTime, changedTime); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !changed || err == nil {
+		t.Fatalf("expected migration to abort on a same-size edit, changed=%t err=%v", changed, err)
+	}
+	if current := storageExpectation(t, profile); current != original {
+		t.Fatalf("storage switched after source change: %+v", current)
+	}
+	assertStorageFile(t, disk, payload)
+	if _, err = MoveStorage(context.Background(), profile, target, original, nil); err != nil {
+		t.Fatal("retry after source change:", err)
+	}
+	assertStorageFile(t, filepath.Join(target, "state", "lima", "vm", "disk"), payload)
 }
 
 func TestStorageFirstUseAndCrashRollback(t *testing.T) {

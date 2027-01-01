@@ -77,23 +77,56 @@ func WriteLinuxTemplate(state string, plan Plan) error {
 // ClearLinuxTemplate releases an unstarted choice while retaining its media.
 func ClearLinuxTemplate(state string, plan Plan) error {
 	dir := filepath.Join(state, "guest-media")
-	path := filepath.Join(dir, "host-system.yaml")
-	data, err := os.ReadFile(path)
+	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	expected, err := linuxTemplateData(plan)
-	if err != nil || string(expected) != string(data) {
-		return errors.New("本机系统模板归属已变化")
+	changed := errors.New("本机系统模板归属已变化")
+	if !info.IsDir() {
+		return changed
 	}
-	if err := os.Remove(path); err != nil {
-		return err
+	// An interrupted write or clear can leave either file on its own.
+	// Treat only missing entries as absent, never disconnected links.
+	var verified []string
+	for _, name := range ChoiceFiles() {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > choiceFileLimit {
+			return changed
+		}
+		if name == sourceRecord {
+			current, err := Load(dir)
+			if err != nil {
+				return err
+			}
+			if current != plan {
+				return changed
+			}
+		} else {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			expected, err := linuxTemplateData(plan)
+			if err != nil || string(expected) != string(data) {
+				return changed
+			}
+		}
+		verified = append(verified, path)
 	}
-	if err := os.Remove(filepath.Join(dir, sourceRecord)); !errors.Is(err, os.ErrNotExist) {
-		return err
+	for _, path := range verified {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
@@ -113,7 +146,7 @@ func LinuxTemplate(state string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 32<<10 {
+	if !info.Mode().IsRegular() || info.Size() > choiceFileLimit {
 		return "", errors.New("本机系统安装模板无效")
 	}
 	plan, err := Load(filepath.Join(state, "guest-media"))

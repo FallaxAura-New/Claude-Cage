@@ -16,8 +16,8 @@ else
   # For constrained remote test hosts. The caller supplies the backend built
   # from this exact source tree, and npm licenses from a locked npm ci.
   [[ -x _output/bin/cage ]] || { echo 'Missing prebuilt Linux backend.' >&2; exit 1; }
-  _output/bin/cage help >/dev/null
 fi
+require_linux_backend_version _output/bin/cage "$version"
 _output/bin/cage verify-web-assets
 mkdir -p "$build_dir"
 stage=$(mktemp -d "$build_dir/build.XXXXXX")
@@ -29,6 +29,7 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
   $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1 json-glib-1.0) \
   -o "$app/cage-desktop"
 install -m 755 _output/bin/cage "$app/cage"
+ln -s cage "$app/cage-claude"
 # The default amd64 deployment kit embeds its own Lima guest agent.
 if [[ "$arch" == arm64 && "${CAGE_CLOUD_KIT_ARCHES:-amd64}" != arm64 && -z "${CAGE_CLOUD_KIT:-}" ]]; then
   # Keep a second native build from embedding an extra amd64 helper left by

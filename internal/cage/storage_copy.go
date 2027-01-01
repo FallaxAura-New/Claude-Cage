@@ -138,6 +138,19 @@ func copyStorageFile(ctx context.Context, source, target string, info fs.FileInf
 		return err
 	}
 	defer in.Close()
+	// The destination hash only verifies bytes as read. An in-place write
+	// or replacement can leave the same length but mix two source versions.
+	const sourceChanged = "复制期间源文件发生变化，已取消迁移"
+	unchanged := func() bool {
+		current, err := in.Stat()
+		named, pathErr := os.Lstat(source)
+		return err == nil && pathErr == nil && current.Mode().IsRegular() &&
+			os.SameFile(info, current) && os.SameFile(info, named) &&
+			current.Size() == info.Size() && current.ModTime().Equal(info.ModTime())
+	}
+	if !unchanged() {
+		return errors.New(sourceChanged)
+	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -176,8 +189,8 @@ func copyStorageFile(ctx context.Context, source, target string, info fs.FileInf
 			return e
 		}
 	}
-	if size != info.Size() {
-		return errors.New("复制期间源文件大小发生变化，已取消迁移")
+	if size != info.Size() || !unchanged() {
+		return errors.New(sourceChanged)
 	}
 	if err = out.Truncate(size); err != nil {
 		return err
@@ -206,6 +219,9 @@ func copyStorageFile(ctx context.Context, source, target string, info fs.FileInf
 	}
 	if !bytes.Equal(hash.Sum(nil), verify.Sum(nil)) {
 		return fmt.Errorf("文件校验失败：%s", filepath.Base(source))
+	}
+	if !unchanged() {
+		return errors.New(sourceChanged)
 	}
 	if err = os.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
 		return err

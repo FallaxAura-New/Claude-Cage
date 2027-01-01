@@ -110,6 +110,8 @@ function UsageCurve({ series, mode, metric }) {
 export function TokenUsagePanel({ onConfirm }) {
   const tr = useTranslation();
   const locale = activeInterfaceLanguage();
+  // The grid uses Gregorian ISO dates, even where Intl defaults to another calendar.
+  const monthFormat=useMemo(()=>new Intl.DateTimeFormat(locale,{month:"short",calendar:"gregory",timeZone:"UTC"}),[locale]);
   const [data,setData] = useState(null), [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [year,setYear] = useState(""), [metric,setMetric] = useState("total");
@@ -172,10 +174,6 @@ export function TokenUsagePanel({ onConfirm }) {
   const today=snapshot?.today || localToday();
   const activeYear=year || today.slice(0,4);
   const loaded=Boolean(data);
-  useEffect(()=>{
-    const element=heatScroll.current;
-    if(element)element.scrollLeft=element.scrollWidth-element.clientWidth;
-  },[activeYear,loaded]);
   const years=[...new Set([today.slice(0,4),...rows.map(row=>row.date.slice(0,4))])].sort().reverse();
   const models=[...new Set(rows.map(row=>row.model))].sort();
   const sources=[...new Set(rows.map(row=>row.source))].sort();
@@ -196,6 +194,22 @@ export function TokenUsagePanel({ onConfirm }) {
   const maximum=Math.max(0,...yearDays.map(day=>metricValue(day,metric))) || 1;
   const series=usageSeries(calendar,days,metric,mode,today);
   const chosen=selected && selected.startsWith(activeYear) ? selected : (yearDays.at(-1)?.date || (activeYear===today.slice(0,4)?today:activeYear+"-01-01"));
+  useLayoutEffect(()=>{
+    const scroll=heatScroll.current;
+    const cell=document.getElementById("token-day-"+chosen);
+    if (!scroll || !cell) return;
+    // Reveal the chosen day without scrolling the surrounding settings page.
+    // The positioned scroller is the cell's offset parent, including in RTL.
+    const reveal=()=>{
+      const left=cell.offsetLeft-scroll.scrollLeft;
+      if (left<0 || left+cell.offsetWidth>scroll.clientWidth)
+        scroll.scrollLeft=cell.offsetLeft-(scroll.clientWidth-cell.offsetWidth)/2;
+    };
+    reveal();
+    const observer=new ResizeObserver(reveal);
+    observer.observe(scroll);
+    return ()=>observer.disconnect();
+  },[loaded,chosen,locale]);
   const chosenDay=days.get(chosen);
   const activeMetricLabel=tr(tokenMetrics.find(([key])=>key===metric)?.[1]);
   const activeHoverDate=hoveredDate && hoveredDate.startsWith(activeYear) && hoveredDate<=today ? hoveredDate : "";
@@ -234,7 +248,8 @@ export function TokenUsagePanel({ onConfirm }) {
   },[activeHoverDate,clearHoverNow]);
   const chartKey=[activeYear,model,source,client,metric,mode].join(":");
   const moveCell=(event,index)=>{
-    const delta={ArrowLeft:-7,ArrowRight:7,ArrowUp:-1,ArrowDown:1}[event.key];
+    const week=document.dir==="rtl" ? -7 : 7;
+    const delta={ArrowLeft:-week,ArrowRight:week,ArrowUp:-1,ArrowDown:1}[event.key];
     if (!delta) return;
     event.preventDefault();
     const next=calendar[index+delta];
@@ -258,7 +273,7 @@ export function TokenUsagePanel({ onConfirm }) {
       <section className="token-activity" ref={activityRef} aria-labelledby="token-heatmap-title">
         <div className="token-section-heading"><h3 id="token-heatmap-title">{tr("{0} 年活动", activeYear)}</h3><span>{activeMetricLabel}</span></div>
         <div className="token-heat-scroll" ref={heatScroll} onScroll={clearHoverNow}><div className="token-heatmap" style={{"--token-weeks":calendar.at(-1).column+1}} onPointerLeave={clearHoverNow}>
-          {calendar.filter(item=>item.date.endsWith("-01")).map(item=><span className="token-month" key={item.date} style={{gridColumn:item.column+1}}>{new Date(2000, Number(item.date.slice(5,7))-1, 1).toLocaleDateString(locale, {month:"short"})}</span>)}
+          {calendar.filter(item=>item.date.endsWith("-01")).map(item=><span className="token-month" key={item.date} style={{gridColumn:item.column+1}}>{monthFormat.format(Date.parse(item.date))}</span>)}
           {calendar.map((item,index)=>{const day=days.get(item.date);const value=metricValue(day,metric);const future=item.date>today;return <button key={item.date} id={"token-day-"+item.date}
             className={`token-cell level-${heatLevel(value,maximum)}${day && value===null?" token-no-price":""}${future?" token-future":""}`} style={{gridColumn:item.column+1,gridRow:item.row+2}}
             aria-label={future ? tr("{0}，尚未到来", item.date) : !day ? tr("{0}，无记录", item.date) : dayLabel(item.date,value)}

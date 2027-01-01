@@ -19,6 +19,7 @@ stage=$(mktemp -d "$build_dir/package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/{DEBIAN,usr/bin,usr/lib/claude-cage,usr/share/applications,usr/share/icons/hicolor/512x512/apps,usr/share/doc/claude-cage}
 cp -a "$build_dir/app/." "$stage/usr/lib/claude-cage/"
+require_linux_backend_version "$stage/usr/lib/claude-cage/cage" "$version"
 # The distro already owns /usr/bin/cage (a Wayland compositor).
 # Keep the backend adjacent to Mihomo, with a distinct public command.
 ln -s ../lib/claude-cage/cage "$stage/usr/bin/claude-cage"

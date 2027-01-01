@@ -1,17 +1,16 @@
 package workbench
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/Lee-xeo/Claude-Cage/internal/controlapi"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktopclient"
 )
 
 type Favorite struct {
@@ -46,16 +45,15 @@ func (s *Server) favorites() *favoriteStore {
 }
 
 func (c *favoriteStore) read() (Favorites, error) {
-	f := Favorites{Items: []Favorite{}, Folders: []FavoriteFolder{}}
-	b, err := os.ReadFile(c.file)
-	if os.IsNotExist(err) {
-		return f, nil
+	f, err := desktopclient.ReadProfileJSON(c.file, Favorites{})
+	if errors.Is(err, desktopclient.ErrInvalidProfileJSON) {
+		return Favorites{}, errors.New("收藏文件无法读取，请保留文件并修复后重试")
 	}
 	if err != nil {
-		return f, errors.New("无法读取收藏，请检查配置目录权限")
+		return Favorites{}, errors.New("无法读取收藏，请检查配置目录权限")
 	}
-	if json.Unmarshal(b, &f) != nil {
-		return f, errors.New("收藏文件无法读取，请保留文件并修复后重试")
+	if f == nil {
+		f = &Favorites{}
 	}
 	if f.Items == nil {
 		f.Items = []Favorite{}
@@ -63,7 +61,7 @@ func (c *favoriteStore) read() (Favorites, error) {
 	if f.Folders == nil {
 		f.Folders = []FavoriteFolder{}
 	}
-	return f, nil
+	return *f, nil
 }
 
 type favoriteChange = controlapi.FavoriteChange

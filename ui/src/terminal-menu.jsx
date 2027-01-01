@@ -18,7 +18,7 @@ import {
   terminalWorktreeRequest,
 } from "./terminal-menu-state.mjs";
 
-export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_LIMIT, profiles, usesOfficialCLI, onClose, onSelect }) {
+export function TerminalMenu({ choice, suspended = false, busy, atLimit = false, limit = TERMINAL_LIMIT, profiles, usesOfficialCLI, onClose, onSelect }) {
   const tr = useTranslation();
   const accounts = useMemo(() => profiles.accounts?.filter(profile => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const menu = useRef(null);
@@ -32,6 +32,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
   const close = useRef(onClose);
   close.current = onClose;
   useLayoutEffect(() => {
+    if (suspended) return;
     const node = menu.current;
     const anchor = choice.anchor;
     if (!(anchor || choice.surface)?.isConnected) {
@@ -49,7 +50,6 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
       placeMenu(node, { anchor: choice.surface, point: { x, y } });
     };
     place();
-    node.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
     observer.observe(node);
     const scroll = event => {
@@ -64,6 +64,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
     const outside = (event) => {
       if (node.contains(event.target) || anchor?.contains(event.target)) return;
       if (inSelectPopup(node, event.target)) return;
+      if (configuring && event.target.closest?.("[data-open-settings]")) return;
       dismiss();
     };
     const keydown = (event) => {
@@ -84,6 +85,8 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
     const closeCommand = () => dismiss(true);
     document.addEventListener("click", outside, true);
     document.addEventListener("keydown", keydown);
+    // A settings detour should not discard a partially filled form.
+    if (!configuring) document.addEventListener("cage-close-menu", closeCommand);
     document.addEventListener("cage-close-modal", closeCommand);
     return () => {
       observer.disconnect();
@@ -93,9 +96,18 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
       anchor?.removeAttribute("aria-controls");
       document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", keydown);
+      document.removeEventListener("cage-close-menu", closeCommand);
       document.removeEventListener("cage-close-modal", closeCommand);
     };
-  }, [choice, configuring]);
+  }, [choice, configuring, suspended]);
+
+  // Run after settings restores focus to its former trigger.
+  useEffect(() => {
+    const node = menu.current;
+    if (!node) return;
+    const field = node.querySelector(".terminal-worktree-name input:not(:disabled)");
+    (field || node.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
+  }, [choice, configuring, suspended]);
 
   const applyAccount = (id, { userInitiated = false } = {}) => {
     if (userInitiated) {
@@ -128,6 +140,7 @@ export function TerminalMenu({ choice, busy, atLimit = false, limit = TERMINAL_L
     setConfiguring(true);
     void profiles.load();
   };
+  if (suspended) return null;
   if (configuring) {
     const eligible = eligibleAutoAccounts(accounts);
     const autoDisabled = autoSelectionUnavailable(accounts);

@@ -29,6 +29,7 @@ async function check(language, tool) {
   page.on("pageerror", e => errors.push(e.message));
   const image = await page.evaluate(() => document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]);
   await serveMobileBuild(page);
+  const homeNotice = "电脑的新标签页暂时无法在手机上打开。可以输入公网网址或打开收藏夹。";
   let frame;
   await page.route("**/api/**", route => {
     const req = route.request(), path = new URL(req.url()).pathname, body = req.postDataJSON();
@@ -37,6 +38,10 @@ async function check(language, tool) {
     if (path.endsWith("/open")) {
       frame = { ...body, image, document: "test-page", focus: "example", window: "desktop",
         login_supported: true, photo_upload_supported: true, url: body.url || "https://example.org/" };
+      if (tool === "浏览器") {
+        frame.url = "about:blank";
+        return route.fulfill({ json: { id: frame.id, home_notice: homeNotice } });
+      }
     }
     if (path.endsWith("/frame")) return route.fulfill({ json: frame });
     if (path.endsWith("/action")) {
@@ -57,6 +62,7 @@ async function check(language, tool) {
   await drawer.waitFor({ state: "hidden" });
   const bar = page.locator(".remote-tools");
   await page.locator(".remote-screen").waitFor();
+  if (tool === "浏览器") assert.equal(await page.locator(".remote-home-note").textContent(), russian ? ru[homeNotice] : homeNotice);
   await page.evaluate(() => document.fonts.ready);
   // Tap at the initial 320px width before resizing can temporarily disable the keyboard.
   const keyboard = bar.getByRole("button", { name: t("输入文字"), exact: true });

@@ -56,7 +56,11 @@ func TestHostCLIProtocolRunsNativeArgvAndPipes(t *testing.T) {
 	s.claudeAccounts.probe = func(context.Context, string) (claudeGuestSnapshot, error) {
 		return claudeGuestSnapshot{LoggedIn: true, Email: "qa@example.test"}, nil
 	}
-	s.projectShares = map[string]*projectShare{proj: {done: make(chan struct{})}}
+	clientData, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.projectShares = map[string]*projectShare{proj: {done: make(chan struct{})}, clientData: {done: make(chan struct{})}}
 	if err := s.rememberSharedProject(proj); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +97,21 @@ func TestHostCLIProtocolRunsNativeArgvAndPipes(t *testing.T) {
 	resolved, _ := filepath.EvalSymlinks(dir)
 	if !reflect.DeepEqual(argv, args) || input != pipe || cwd != resolved {
 		t.Errorf("argv=%q stdin size=%d cwd=%q want=%q", argv, len(input), cwd, resolved)
+	}
+	// An SDK probe runs from the application's data folder. Even a caller
+	// supplying that directory explicitly must not create a project grant.
+	if err := writePrivate(thirdPartyFile(s.profile), thirdPartySettings{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errorsOut.Reset()
+	request := hostCLIRequest{Action: ThirdPartyAction, Directory: clientData, Args: thirdPartyDiscoveryArgs()}
+	code, e = hostCLIMessages(s.profile).cliExchange(ctx, c, request, strings.NewReader(""), &out, &errorsOut, nil)
+	if e != nil || code != 27 || json.Unmarshal(out.Bytes(), &actual) != nil || len(actual) != 4 || json.Unmarshal(actual[2], &cwd) != nil || cwd == clientData {
+		t.Fatalf("provider probe code=%d err=%v stdout=%q stderr=%q", code, e, out.String(), errorsOut.String())
+	}
+	if paths, err := s.projectPaths(); err != nil || !reflect.DeepEqual(paths, []string{proj}) {
+		t.Fatalf("projects after probe: %v %v", paths, err)
 	}
 }
 
@@ -315,11 +334,11 @@ func TestHostCLIOfficialExecutable(t *testing.T) {
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1,localhost", "LANG=en_US.UTF-8"}, func(command string) string {
 		return strings.ReplaceAll(command, "/usr/local/libexec/claude-account", "fixture-account")
 	})
-	call := func(stdin string, args ...string) string {
+	invoke := func(executable, stdin string, args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd := exec.CommandContext(ctx, executable, args...)
 		cmd.Dir = project
 		cmd.Env = append(os.Environ(), "CLAUDE_CAGE_CONFIG="+s.configPath, "ANTHROPIC_API_KEY=must-not-be-forwarded", "ANTHROPIC_BASE_URL=http://127.0.0.1:1")
 		cmd.Stdin = strings.NewReader(stdin)
@@ -330,6 +349,10 @@ func TestHostCLIOfficialExecutable(t *testing.T) {
 			t.Fatalf("cage %q: %v, stderr=%s, stdout=%s", args, err, stderr.String(), body)
 		}
 		return string(body)
+	}
+	call := func(stdin string, args ...string) string {
+		t.Helper()
+		return invoke(binary, stdin, args...)
 	}
 	if got := call("", "claude", "mcp", "--help"); !strings.Contains(got, "claude mcp") {
 		t.Fatal(got)
@@ -393,6 +416,26 @@ func TestHostCLIOfficialExecutable(t *testing.T) {
 	}
 	call("", "account", "use", "work")
 	s.noteClaudeSelection(other.ID, project)
+	// The fixture accepts only Sarah. The provider must honor the pinned
+	// account without changing the default for regular command line calls.
+	launcher := filepath.Join(t.TempDir(), "cage-claude")
+	if err := os.Symlink(binary, launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(thirdPartyFile(s.profile), thirdPartySettings{Enabled: true, Account: sarah.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := invoke(launcher, "", "-p", "--bare", "--no-session-persistence", "follow-up"); !strings.Contains(got, "isolated continuation") {
+		t.Fatalf("provider reply: %q", got)
+	}
+	if err := writePrivate(thirdPartyFile(s.profile), thirdPartySettings{}); err != nil {
+		t.Fatal(err)
+	}
+	disabled := exec.CommandContext(t.Context(), launcher, "--version")
+	disabled.Env = append(os.Environ(), "CLAUDE_CAGE_CONFIG="+s.configPath)
+	if out, err := disabled.Output(); err == nil || len(out) != 0 {
+		t.Fatalf("disabled provider returned a version: %q %v", out, err)
+	}
 	if got := call("", "sarah", "mcp", "--help"); !strings.Contains(got, "claude mcp") {
 		t.Fatal(got)
 	}

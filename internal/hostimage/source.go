@@ -4,6 +4,7 @@
 package hostimage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -140,7 +141,10 @@ func (p Plan) RemainingBytes(cache string) int64 {
 	return p.Bytes
 }
 
-const sourceRecord = "host-system-source.json"
+const (
+	sourceRecord    = "host-system-source.json"
+	choiceFileLimit = 32 << 10
+)
 
 // ChoiceFiles names, in guest-media, the files of an environment's durable
 // image choice; the source record, which identifies the system, comes last.
@@ -173,10 +177,20 @@ func Load(cache string) (Plan, error) {
 		return plan, err
 	}
 	defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 32<<10))
+	data, err := io.ReadAll(io.LimitReader(file, choiceFileLimit+1))
+	if err != nil {
+		return plan, err
+	}
+	if len(data) > choiceFileLimit {
+		return plan, errors.New("系统镜像来源记录过大")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&plan); err != nil {
 		return plan, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return Plan{}, errors.New("系统镜像来源记录格式无效")
 	}
 	return plan, plan.Validate()
 }

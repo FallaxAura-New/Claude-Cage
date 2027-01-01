@@ -332,13 +332,13 @@ export function ProjectDialog({
           )}
           </div>
           {remote && directories && <section className="remote-directory-picker" aria-label={tr("云端文件夹")}>
-            <div className="remote-directory-heading"><strong>{directories.path}</strong><button type="button" disabled={browsing} onClick={() => setDirectories(null)}>{tr("收起")}</button></div>
+            <div className="remote-directory-heading"><strong>{directories.path}</strong><button type="button" disabled={busy || browsing} onClick={() => setDirectories(null)}>{tr("收起")}</button></div>
             <div className="remote-directory-list">
-              {directories.parent && <button type="button" disabled={browsing} onClick={() => browse(directories.parent)}>{tr("返回上级文件夹")}</button>}
-              {directories.directories?.map((directory) => <button type="button" key={directory.path} disabled={browsing} onClick={() => browse(directory.path)}><FolderOpen size={16} />{directory.name}</button>)}
+              {directories.parent && <button type="button" disabled={busy || browsing} onClick={() => browse(directories.parent)}>{tr("返回上级文件夹")}</button>}
+              {directories.directories?.map((directory) => <button type="button" key={directory.path} disabled={busy || browsing} onClick={() => browse(directory.path)}><FolderOpen size={16} />{directory.name}</button>)}
               {directories.directories?.length === 0 && <p className="field-help">{tr("这个目录下没有可浏览的文件夹。")}</p>}
             </div>
-            <button type="button" disabled={browsing || !directories.selectable} onClick={() => { appendFolder(directories.path); setDirectories(null); }}>{tr("选择此云端文件夹")}</button>
+            <button type="button" disabled={busy || browsing || !directories.selectable} onClick={() => { appendFolder(directories.path); setDirectories(null); }}>{tr("选择此云端文件夹")}</button>
           </section>}
         </>}
         {adding && <p className="field-help">{tr("Claude 从默认文件夹启动，并可读写其余绑定文件夹。修改绑定后，新建或重新打开会话生效。")}</p>}

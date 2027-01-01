@@ -9,6 +9,20 @@ export function supersedeDialog(previous, next) {
   return next;
 }
 
+// A later dialog can target even the same session. Only the exact pending
+// draft may be closed or marked as failed when this request settles.
+export async function saveRename(draft, setRename, save) {
+  const pending = { ...draft, saving: true, error: "" };
+  setRename(pending);
+  let next = null;
+  try {
+    await save();
+  } catch (error) {
+    next = { ...draft, saving: false, error: error.message };
+  }
+  setRename((current) => (current === pending ? next : current));
+}
+
 export function resolveDesktopEditTarget({
   blocked = false,
   showHome = false,

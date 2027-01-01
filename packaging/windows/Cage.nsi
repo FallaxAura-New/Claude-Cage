@@ -385,6 +385,7 @@ FunctionEnd
   StrCpy $BusyImageJson ""
   !insertmacro ProbeStopped "Cage.exe"
   !insertmacro ProbeStopped "resources\cage.exe"
+  !insertmacro ProbeStopped "resources\cage-claude.exe"
   !insertmacro ProbeStopped "resources\mihomo.exe"
   !insertmacro ProbeStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
 !macroend
@@ -459,6 +460,7 @@ Function CheckDestination
     ; Never stop processes by their name or force-close user workloads.
     !insertmacro CheckStopped "Cage.exe"
     !insertmacro CheckStopped "resources\cage.exe"
+    !insertmacro CheckStopped "resources\cage-claude.exe"
     !insertmacro CheckStopped "resources\mihomo.exe"
     !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
     Goto done
@@ -897,6 +899,7 @@ Function un.onInit
   !insertmacro UninstallPhase "checking_stopped_processes"
   !insertmacro CheckStopped "Cage.exe"
   !insertmacro CheckStopped "resources\cage.exe"
+  !insertmacro CheckStopped "resources\cage-claude.exe"
   !insertmacro CheckStopped "resources\mihomo.exe"
   !insertmacro CheckStopped "resources\runtime\qemu\qemu-system-x86_64.exe"
 FunctionEnd

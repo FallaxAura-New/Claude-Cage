@@ -85,9 +85,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         }
         guard menuBarItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let image = NSApp.applicationIconImage?.copy() as? NSImage
-        image?.size = NSSize(width: 18, height: 18)
-        item.button?.image = image
+        item.button?.image = CageMenuBarIcon.image()
         item.button?.toolTip = appTitle
         item.button?.setAccessibilityLabel(appTitle)
         item.button?.target = self

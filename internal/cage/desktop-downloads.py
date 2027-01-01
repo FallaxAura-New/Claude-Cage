@@ -169,16 +169,28 @@ class Downloads:
 
     def persist(self):
         finished = [key for key, item in self.records.items() if item['state'] in ('saved', 'failed', 'canceled')]
-        for key in finished[:-50]:
-            del self.records[key]
+        prune = set(finished[:-50])
         temporary = self.manifest.with_suffix('.tmp')
         with temporary.open('w') as output:
             os.chmod(temporary, 0o600)
-            json.dump(list(self.records.values()), output, ensure_ascii=False)
+            json.dump([item for key, item in self.records.items() if key not in prune], output, ensure_ascii=False)
             output.flush()
             os.fsync(output.fileno())
         temporary.replace(self.manifest)
+        # Do not drop earlier records in memory until the new history is durable.
+        for key in prune:
+            del self.records[key]
         self.state_changed.notify_all()
+
+    def _register(self, item):
+        # No worker has started yet. A failed write must leave the next
+        # attempt free to publish the file instead of waiting on this item.
+        self.records[item['id']] = item
+        try:
+            self.persist()
+        except Exception:
+            del self.records[item['id']]
+            raise
 
     def snapshot(self):
         with self.lock:
@@ -282,8 +294,7 @@ class Downloads:
                 )
                 if not auto_prompt:
                     item['autoPrompt'] = False
-                self.records[key] = item
-                self.persist()
+                self._register(item)
             try:
                 with self.copy_lock:
                     result = self.copier(fd, info.st_size, self.workspace, candidate.name)
@@ -472,11 +483,9 @@ class Downloads:
                 raise OSError(C.get_errno(), '无法监听下载目录')
             item = dict(id=key, name=name, sourceName=name, state='downloading', target='desktop',
                         startedAt=datetime.now(timezone.utc).isoformat(), complete=False, retryable=False)
-            self.records[key] = item
             try:
-                self.persist()
+                self._register(item)
             except Exception:
-                del self.records[key]
                 os.close(fd)
                 raise
             threading.Thread(target=self.watch, args=(item, fd), daemon=True).start()
@@ -571,7 +580,13 @@ class Downloads:
             if not item or item['state'] != 'failed' or not item['retryable']:
                 raise ValueError('完整下载源文件不可用，请重新下载')
             item.update(state='saving', retryable=False)
-            self.persist()
+            try:
+                self.persist()
+            except Exception:
+                # No worker has started; keep the completed download retryable
+                # if the manifest cannot temporarily be updated.
+                item.update(state='failed', retryable=True)
+                raise
             threading.Thread(target=self.save, args=(item,), daemon=True).start()
         return {'ok': True}
 

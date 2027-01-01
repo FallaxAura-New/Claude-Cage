@@ -58,7 +58,7 @@
 .token-section-heading h3 { margin: 0; color: var(--strong); font-size: 1rem; font-weight: 600; }
 .token-section-heading > span { color: var(--muted); font-size: .857rem; }
 .token-activity { position: relative; }
-.token-heat-scroll { overflow-x: auto; padding: 14px 2px 6px; }
+.token-heat-scroll { position: relative; overflow-x: auto; padding: 14px 2px 6px; }
 .token-heatmap { display: grid; grid-template-columns: repeat(var(--token-weeks), minmax(10px, 1fr)); grid-template-rows: 22px repeat(7, minmax(10px, 1fr)); gap: 4px; min-width: 680px; }
 .token-month { grid-row: 1; white-space: nowrap; font-size: .786rem; color: var(--muted); }
 .token-cell { display: block; min-height: 0; min-width: 0; width: 100%; aspect-ratio: 1; border: 1px solid transparent; border-radius: 4px; padding: 0; background: var(--cell-bg, color-mix(in srgb, var(--ink) 6%, var(--paper))); transition: transform 110ms var(--ease-out), border-color 110ms var(--ease-out), box-shadow 110ms var(--ease-out); }

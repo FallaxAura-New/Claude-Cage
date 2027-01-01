@@ -314,7 +314,7 @@ export function connectDisplay(stage, update, id, start, tool, initialURL, optio
       if (tool === "claude") body.url = "https://claude.ai/";
       const result = await request("/open", {body});
       if (result?.id !== id) throw new Error(mobileText("主机未确认这次画面连接。"));
-      if (tool === "browser" && typeof result.home_notice === "string") homeNotice = result.home_notice;
+      if (tool === "browser" && typeof result.home_notice === "string") homeNotice = mobileText(result.home_notice);
       actionFrame = result.action_frame === true;
       opened = true; mayExist = true;
       void readFrame();

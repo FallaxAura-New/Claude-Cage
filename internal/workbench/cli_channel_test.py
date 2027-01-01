@@ -1003,6 +1003,74 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(rows[self.session], "更新")
             self.assertEqual(channel.view(self.home / ".claude", self.session)["turns"][0]["prompt"], "更新")
 
+    def test_damaged_history_cannot_move_saved_or_live_replies_to_the_previous_prompt(self):
+        config = self.home / ".claude"
+        path = self.history(self.session, self.project, [
+            {"type": "user", "message": {"content": "first"}},
+            {"type": "assistant", "message": {"content": "reply one"}},
+            {"type": "user", "message": {"content": "second"}},
+            {"type": "assistant", "message": {"content": "reply two"}},
+            {"type": "user", "message": {"content": "third"}},
+            {"type": "assistant", "message": {"content": "reply three"}},
+        ])
+        lines = path.read_bytes().splitlines(keepends=True)
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(), busy=True,
+                         display={"text": "live"}, approvals=[{"id": "pending"}])
+        for damaged in (b'{broken user row\n', b'null\n'):
+            with self.subTest(row=damaged):
+                lines[2] = damaged
+                path.write_bytes(b"".join(lines[:4]))
+                result = channel.view(config, self.session)
+                first, = result["turns"]
+                self.assertEqual((first["text"], first["status"]), ("reply one", "completed"))
+                self.assertNotIn("approval", first)
+                self.assertTrue(result["history_truncated"])
+                path.write_bytes(b"".join(lines))
+                result = channel.view(config, self.session)
+                self.assertEqual(result["turns"][-1]["approval"]["id"], "pending")
+                self.assertEqual([(t["prompt"], t["text"]) for t in result["turns"]],
+                                 [("first", "reply one"), ("third", "reply three\n\nlive")])
+
+        # A blank line, a sidechain and a partially written tail are all harmless.
+        path.write_bytes(lines[0] + b' \n{"type":"user","isSidechain":true,"uuid":"side"}\n' + lines[1] + b'{"type":')
+        result = channel.view(config, self.session)
+        self.assertFalse(result["history_truncated"])
+        self.assertEqual(result["turns"][0]["text"], "reply one\n\nlive")
+
+        # A damaged first prompt at the destination also separates live output
+        # from the frozen history of a previous account.
+        frozen = self.root.parent / "cli-account-switches" / self.session / "history.jsonl"
+        frozen.parent.mkdir(parents=True)
+        frozen.write_bytes(b"".join(lines[:2]))
+        with channel.state_file(self.session) as state:
+            state["resume_transcript"] = str(frozen)
+        path.write_bytes(b"".join(lines[2:4]))
+        result = channel.view(config, self.session)
+        self.assertEqual(result["turns"][0]["text"], "reply one")
+        self.assertTrue(result["history_truncated"])
+
+    def test_terminal_exit_interrupts_each_unreceived_send(self):
+        config = self.home / ".claude"
+        sent = [{"id": str(uuid.uuid4()), "text": text} for text in ("one", "two")]
+        with channel.state_file(self.session) as state:
+            state.update(cli_id=self.session, config=str(config), pid=os.getpid(), sent=sent)
+        def statuses():
+            return [t["status"] for t in channel.view(config, self.session)["turns"]]
+        self.assertEqual(statuses(), ["queued", "queued"])
+        with patch.object(channel, "terminal_status", return_value="paused"):
+            self.assertEqual(statuses(), ["queued", "queued"])
+        with channel.state_file(self.session) as state:
+            state["closed"] = True
+        self.assertEqual(statuses(), ["interrupted", "interrupted"])
+        # A manual /resume cannot deliver the previous terminal's queue.
+        with channel.state_file(self.session) as state:
+            state.update(busy=True, display={"text": "stale reply"})
+        with patch.object(channel, "observed_status", return_value="running"):
+            turns = channel.view(config, self.session)["turns"]
+            self.assertEqual([(t["status"], t["text"]) for t in turns],
+                             [("interrupted", ""), ("interrupted", "")])
+
     def test_invalid_utf8_between_turns_cannot_move_a_reply_to_an_earlier_turn(self):
         path = self.history(self.session, self.project, [
             {"type": "user", "message": {"content": "first"}},
@@ -1028,6 +1096,19 @@ class ChannelTests(unittest.TestCase):
             # The 64 KiB sample itself can begin in the middle of a valid character.
             path.write_bytes(before[:before.rindex(b"\n")+1])
             self.assertTrue(channel.purge_session(request)["ok"])
+
+    def test_discovery_tolerates_transcript_removed_after_listing(self):
+        removed = self.history(self.session, self.project, [{"type":"user", "message":{"content":"gone"}}])
+        survivor = str(uuid.uuid4())
+        self.history(survivor, self.project, [{"type":"user", "message":{"content":"survivor"}}])
+        original = channel.history_summary
+        def remove_before_read(source, **kwargs):
+            if source == removed:
+                removed.unlink()
+            return original(source, **kwargs)
+        req = {"accounts":["default"],"workspaces":{self.project:self.project}}
+        with patch.object(channel,"running_sessions",return_value=[]), patch.object(channel,"history_summary",side_effect=remove_before_read):
+            self.assertEqual([(row["cli_id"],row["title"]) for row in channel.discover(req)],[(survivor,"survivor")])
 
     def test_discovery_summary_cache_follows_transcript_changes(self):
         path = self.history(self.session, self.project, [{"type":"user", "message":{"content":"first title"}}])
@@ -1500,6 +1581,16 @@ class ChannelTests(unittest.TestCase):
         resumed = json.loads(process.stdout.readline())
         self.assertEqual(resumed["params"]["meta"], {"resume":"true"})
         self.assertFalse(select.select([process.stdout], [], [], 0.1)[0], "resume was injected twice")
+
+        # /clear reuses the connection. A retry must not replay or display the
+        # previous session's accepted message in the new conversation.
+        fresh = str(uuid.uuid4())
+        payload = {"hook_event_name": "SessionStart", "session_id": fresh, "source": "clear"}
+        with patch.object(channel.sys, "stdin", io.StringIO(json.dumps(payload))):
+            channel.hook(self.session)
+        self.assertEqual(rpc(action="send", cli_id=fresh, request_id=request, text="once"), {"ok": True})
+        self.assertFalse(select.select([process.stdout], [], [], 0.1)[0], "message was delivered twice")
+        self.assertEqual(channel.view(self.home / ".claude", fresh)["turns"], [])
 
     def test_launch_preserves_status_line_padding_and_utf8_state(self):
         utf8_path = self.root / "utf8.json"

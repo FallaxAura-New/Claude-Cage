@@ -29,7 +29,7 @@ async function check(language) {
   const first = { id: "one", title: "Sample A", url: "https://first.example/page" };
   const second = { id: "two", title: "Sample B", url: "https://second.example/" };
   const favorite = { id: "fav", title: "Sample bookmark", url: "https://bookmark.example/" };
-  let frame, items = [first, second], nextRead, nextWrite, nextSource;
+  let frame, items = [first, second], nextRead, nextWrite, nextSource, navigationGate;
   let favorites = [favorite], sourceReads = 0;
   const bookmarkWrites = [];
   await serveMobileBuild(page);
@@ -42,6 +42,11 @@ async function check(language) {
       return route.fulfill({ json: { id: frame.id } });
     }
     if (path.endsWith("/frame")) return route.fulfill({ json: frame });
+    if (path.endsWith("/action") && body.type === "navigate") {
+      await navigationGate;
+      frame = { ...frame, url: body.url };
+      return route.fulfill({ json: { id: frame.id } });
+    }
     if (path.endsWith("/favorites")) {
       if (body) { bookmarkWrites.push(body); favorites = []; }
       return route.fulfill({ json: { folders: [], items: favorites } });
@@ -267,7 +272,52 @@ async function check(language) {
   assert.equal(await match(favorite).count(), 0);
   assert.equal(await match(second).count(), 1);
   assert.equal(sourceReads, 4);
+
+  // A late reply must not dismiss a new panel, including a reopened one.
+  const holdNavigation = async action => {
+    const gate = Promise.withResolvers();
+    navigationGate = gate.promise;
+    const pending = page.waitForRequest(req =>
+      new URL(req.url()).pathname.endsWith("/action") && req.postDataJSON().type === "navigate");
+    await action();
+    const { url } = (await pending).postDataJSON();
+    return async () => {
+      gate.resolve();
+      await page.waitForFunction(([input, url]) => input.value === url, [await address.elementHandle(), url]);
+    };
+  };
+  await address.press("Escape");
+  const historyTool = button(page, t("浏览历史"));
+  const link = panel.getByText(second.title, { exact: true });
+  await historyTool.tap();
+  const finishHistory = await holdNavigation(() => link.tap());
+  await button(panel, t("返回网页")).tap();
+  await historyTool.tap();
+  await search.fill("B");
+  await link.waitFor();
+  await finishHistory();
+  assert.ok(await panel.isVisible(), "late navigation dismissed the reopened history");
+  assert.equal(await search.inputValue(), "B");
+  await link.tap();
+  await panel.waitFor({ state: "hidden" });
+
+  favorites = [favorite];
+  await address.fill("manual.example");
+  const finishAddress = await holdNavigation(() => address.press("Enter"));
+  await button(page, t("收藏夹")).tap();
+  await finishAddress();
+  assert.ok(await bookmarks.isVisible(), "late address submission dismissed favorites");
+
+  const bookmark = bookmarks.getByText(favorite.title, { exact: true });
+  const finishFavorite = await holdNavigation(() => bookmark.tap());
+  await button(bookmarks, t("返回网页")).tap();
+  await button(page, t("收藏夹")).tap();
+  await bookmark.waitFor();
+  await finishFavorite();
+  assert.ok(await bookmarks.isVisible(), "late navigation dismissed the reopened favorites");
+  await bookmark.tap();
+  await bookmarks.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
-  console.log(language, "history search and confirmation, lost and malformed responses, explicit recovery passed");
+  console.log(language, "history, explicit recovery and late navigation passed");
   await page.close();
 }

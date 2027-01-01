@@ -18,7 +18,7 @@ await page.route("**/api/projects/directories?*", async (route) => {
   assert.equal(request.headers()["x-cage-connection"], connection);
   directoryRequests++;
   const path = new URL(request.url()).searchParams.get("path");
-  await route.fulfill({ json: path === "/srv/projects/research" ? { path, parent: "/srv/projects", directories: [], selectable: true } : { path: "/srv/projects", parent: "/srv", directories: [{ name: "research", path: "/srv/projects/research" }], selectable: false } });
+  await route.fulfill({ json: path === "/srv/projects/research" ? { path, parent: "/srv/projects", directories: [{ name: "child", path: path + "/child" }], selectable: true } : { path: "/srv/projects", parent: "/srv", directories: [{ name: "research", path: "/srv/projects/research" }], selectable: false } });
 });
 let resourceData = {
   runtime: "container", automatic: false, running: true,
@@ -42,10 +42,30 @@ try {
   await chooser.getByRole("button", { name: "选择此云端文件夹", exact: true }).click();
   const createProject = page.getByRole("dialog", { name: "创建项目", exact: true });
   await createProject.getByText("/srv/projects/research", { exact: true }).waitFor();
-  await createProject.getByRole("button", { name: "创建项目", exact: true }).click();
+  assert.equal(directoryRequests, 2);
+  await createProject.getByRole("button", { name: "浏览云端文件夹…", exact: true }).click();
+  await chooser.getByRole("button", { name: "research", exact: true }).click();
+  await chooser.getByRole("button", { name: "child", exact: true }).waitFor();
+  const release = Promise.withResolvers();
+  await page.route("**/api/projects/save", async route => {
+    await release.promise;
+    return route.fallback();
+  }, { times: 1 });
+  try {
+    await Promise.all([
+      page.waitForRequest("**/api/projects/save"),
+      createProject.getByRole("button", { name: "创建项目", exact: true }).click(),
+    ]);
+    for (const name of ["收起", "返回上级文件夹", "child", "选择此云端文件夹"]) {
+      assert.ok(await chooser.getByRole("button", { name, exact: true }).isDisabled(),
+        "Remote directory picker remains editable during pending save: " + name);
+    }
+  } finally {
+    release.resolve();
+  }
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.equal(state.settings.workspace, "/srv/projects/research");
-  assert.equal(directoryRequests, 2);
+  assert.equal(directoryRequests, 4);
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("navigation", { name: "设置分组" }).getByRole("button", { name: "通用", exact: true }).click();
   const macKeyboard = page.getByRole("radio", { name: /Mac 快捷键/ });

@@ -120,8 +120,7 @@ func hostConfigPath() string {
 	if path := os.Getenv(cage.ConfigEnv); path != "" {
 		return path
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude-cage", "config.json")
+	return host.DefaultConfigPath()
 }
 
 func run() int {
@@ -138,7 +137,12 @@ func run() int {
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "claude-cage"
 	cli.UpdateHint = "run 'cage update' to update Cage"
-	args, namedAccount, err := cageArgs(os.Args[1:])
+	thirdParty := strings.EqualFold(filepath.Base(os.Args[0]), host.ThirdPartyExecutable())
+	raw := os.Args[1:]
+	if thirdParty {
+		raw = append([]string{"claude"}, raw...)
+	}
+	args, namedAccount, err := cageArgs(raw)
 	if err != nil {
 		text := workbench.HostCLIText(filepath.Dir(hostConfigPath()))
 		fmt.Fprintln(os.Stderr, text(err.Error()))
@@ -270,7 +274,10 @@ func run() int {
 		action := args[0]
 		parameters := args[1:]
 		var options workbench.HostCLIOptions
-		if namedAccount {
+		if thirdParty {
+			action = workbench.ThirdPartyAction
+			options.CloseOnDisconnect = true
+		} else if namedAccount {
 			action, parameters = "run-by-name", args
 		} else if action == "claude" {
 			action = "run"
@@ -745,11 +752,12 @@ func runGuestServiceStart(script string, stdio cli.IO, invoke func([]string, cli
 	return invoke([]string{"run", "bash", "-s"}, stdio)
 }
 
-func startEnvironment(args []string, stdio cli.IO, invoke func([]string, cli.IO) int, startServices func() error) int {
-	if result := invoke(args, stdio); result != 0 {
+func startEnvironment(args []string, stdio cli.IO, invoke func([]string, cli.IO) (int, bool), startServices func(bool) error) int {
+	result, booted := invoke(args, stdio)
+	if result != 0 {
 		return result
 	}
-	if err := startServices(); err != nil {
+	if err := startServices(booted); err != nil {
 		return fail(err)
 	}
 	fmt.Fprintln(stdio.Stdout, "Cage local services are ready. External networking requires workbench verification.")

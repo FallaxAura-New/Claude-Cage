@@ -129,3 +129,19 @@ test("background silence sleeps the device but preserves a one-sample notificati
   h.queue.render(left, new Float32Array(2880), 48000);
   assert.deepEqual([...left.keys()].filter(i => left[i] !== 0).map(i => [i, left[i]]), [[0, 1 / 32768], [1920, 1 / 32768]]);
 });
+
+test("a rejected obsolete playback resume cannot overwrite the disabled output state", async t => {
+  const h = harness(t);
+  let reject;
+  h.player.deps.AudioContext = class extends h.player.deps.AudioContext {
+    resume() { return new Promise((_, fail) => { reject = fail; }); }
+  };
+  h.player.setActive(true);
+  assert.equal(h.state, "blocked");
+  h.player.setActive(false);
+  assert.equal(h.state, "idle");
+  reject(new Error("obsolete resume"));
+  await flush();
+  assert.equal(h.state, "idle");
+  assert.equal(h.requests, 0);
+});
