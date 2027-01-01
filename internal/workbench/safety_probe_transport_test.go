@@ -59,6 +59,47 @@ func TestGuestProbeErrorsNameTheFailedLink(t *testing.T) {
 	}
 }
 
+// The full status is shared by all desktop hosts. Use the test executable
+// for real exit codes without relying on a shell, OpenSSH or a running VM.
+func TestEnvironmentControlFailureStatus(t *testing.T) {
+	s := transferMountServer(t, true, "current")
+	s.ready, s.networkPaused = true, true
+	read := func(path, want string) {
+		t.Helper()
+		w := request(s, "GET", path, "", "", true)
+		var view map[string]any
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
+			t.Fatalf("%s: status HTTP %d", path, w.Code)
+		}
+		got, present := view["environment_control_failure"]
+		if (want == "" && present) || (want != "" && got != want) {
+			t.Fatalf("%s: control failure = %v, want %q", path, got, want)
+		}
+		if view["ready"] != s.ready || view["network_paused"] != true || view["network_open"] != false {
+			t.Fatalf("%s: ready=%v paused=%v open=%v", path, view["ready"], view["network_paused"], view["network_open"])
+		}
+	}
+	lost := guestProbeExitError(t, 255)
+	if err := s.recordAttachFailure(t.Context(), lost); s.ready || !strings.Contains(err.Error(), "SSH") {
+		t.Fatalf("lost connection: ready=%t err=%v", s.ready, err)
+	}
+	read("/api/status", "transport")
+	read("/api/status?view=runtime", "")
+	s.clientOnly = true
+	read("/api/status", "")
+	s.clientOnly = false
+	expired, cancel := context.WithTimeout(t.Context(), -time.Second)
+	defer cancel()
+	if err := s.recordAttachFailure(expired, lost); !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("deadline must take precedence over SSH exit: %v", err)
+	}
+	read("/api/status", "timeout")
+	s.ready = true
+	read("/api/status", "")
+	s.recordAttachFailure(t.Context(), guestProbeExitError(t, 12))
+	read("/api/status", "")
+}
+
 // The monitor's guest settings read only reads. A dropped SSH connection
 // gets one fresh connection; nothing else is retried, and a second loss
 // still closes the gate.

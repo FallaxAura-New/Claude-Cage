@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   canRepairShare,
+  environmentControlLabel,
+  recoveredAttachJob,
   networkState,
   networkLabel,
   exitStatusLabel,
@@ -58,6 +60,35 @@ test("only a live gate lease displays networking as allowed", () => {
   assert.equal(networkState(status, now).mode, "unknown");
   status.vm_running = false;
   assert.equal(networkState(status, now).mode, "stopped");
+});
+
+test("only a failed snapshot labels an unready environment as disconnected", () => {
+  const label = overrides => environmentControlLabel({
+    vm_running: true, ready: false, environment_control_failure: "transport", ...overrides,
+  }, key => key);
+  assert.match(label({ network_paused: true }), /SSH/);
+  assert.match(label({ environment_control_failure: "timeout" }), /超时/);
+  // A previous component error and a later SSH failure can both be current.
+  assert.match(label({ environment_update_required: true }), /SSH/);
+  assert.match(label({ environment_update_error: "浏览器控制服务尚未安装" }), /SSH/);
+  for (const override of [
+    { environment_control_failure: undefined }, { environment_control_failure: "exit" },
+    { ready: true }, { vm_running: false }, { job: { running: true } },
+    { storage_missing: true }, { storage_recovery: { required: true } }, { local_vm_storage: false },
+  ]) assert.equal(label(override), "");
+});
+
+test("only a finished attach failure becomes history after the VM reconnects", () => {
+  const error = "连接环境控制通道失败：请重新连接。（代码 environment.control.attach）";
+  const recovered = (job, status) => recoveredAttachJob({
+    vm_running: true, ready: true, job: { kind: "start", error, ...job }, ...status,
+  });
+  for (const kind of ["start", "safety", "network-recovery"]) assert.ok(recovered({ kind }));
+  for (const job of [
+    { running: true }, { canceled: true }, { kind: "settings" }, { error: error + "；另一处错误" },
+  ]) assert.equal(recovered(job), false);
+  assert.equal(recovered({}, { ready: false }), false);
+  assert.equal(recovered({}, { vm_running: false }), false);
 });
 
 test("the status bar uses the structured wait token", () => {

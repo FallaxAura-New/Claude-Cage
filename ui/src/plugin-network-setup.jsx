@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { localizeBackendMessage } from "./backend-message.mjs";
 import { environmentCheck } from "./safety";
+import { recoveredAttachJob } from "./safety-state.mjs";
 import { ProxySettings } from "./proxy-settings";
 import { useTranslation } from "./interface-language.mjs";
 
@@ -42,6 +43,7 @@ export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
   );
   const ready = applied && status?.ready && status.vm_running && !status.network_paused && setup.networkOpen;
   const check = environmentCheck(status, tr, onConfirm);
+  const checkError = applied && !recoveredAttachJob(status) && localizeBackendMessage(status?.job?.error, tr);
   const checkNetwork = async () => {
     setChecking(true);
     setError("");
@@ -101,7 +103,7 @@ export function PluginNetworkSetup({ exitNodeID, onConfirm, onFinish }) {
           {ready
             ? tr("网络已就绪，可以继续导入账号数据。")
             : status?.job?.running ? localizeBackendMessage(status.job.message, tr) || tr("检查进行中")
-            : applied && localizeBackendMessage(status?.job?.error, tr) || tr("请先配置并应用网络，通过检查后再继续。")}
+            : [checkError, applied && check.pauseNote].filter(Boolean).join(" ") || tr("请先配置并应用网络，通过检查后再继续。")}
         </span>
         <button
           type="button"

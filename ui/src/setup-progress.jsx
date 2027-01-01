@@ -19,7 +19,7 @@ function bytes(value) {
   return `${Number(value.toFixed(unit && value < 100 ? 1 : 0))} ${units[unit]}`;
 }
 
-export function SetupProgress({ job, onDetails, onStop, onRetry, onDNS, disconnected }) {
+export function SetupProgress({ job, onDetails, onStop, onRetry, retryNote, onDNS, disconnected }) {
   const tr = useTranslation();
   const { phase, label, received, total, bytes_per_second, operation } = job.setup_progress;
   const native = job.kind === "guest-install";
@@ -52,7 +52,7 @@ export function SetupProgress({ job, onDetails, onStop, onRetry, onDNS, disconne
       </div>}
       {failed && <>
         <p className="setup-transfer-error" role="alert"><SafetyMessage message={job.error} /></p>
-        <p className="setup-transfer-hint">{tr("可手动继续安装，已保存的下载会尝试续传。")}</p>
+        <p className="setup-transfer-hint">{tr("可手动继续安装，已保存的下载会尝试续传。")} {retryNote}</p>
       </>}
     </div>
     <div className="setup-transfer-actions">

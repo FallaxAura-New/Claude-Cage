@@ -75,3 +75,18 @@ func TestBrowserProbeErrorKeepsTheControllerReason(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestCanceledAttachDoesNotProceedToManualCheck(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := recoverBrowserControl(ctx, func() error {
+		cancel()
+		return ctx.Err()
+	}, func(context.Context) error {
+		t.Fatal("canceled attach restarted the browser")
+		return nil
+	}, func(string) {})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("manual recheck would proceed after cancellation: %v", err)
+	}
+}

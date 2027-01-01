@@ -118,6 +118,11 @@ export const backendMessageKeys = [
   ...browserSSHFailureCodes,
   ...browserControlFailureCodes,
   ...projectMessageKeys,
+  // The same attach code covers different causes. Preserve the specific reason.
+  "连接环境控制通道",
+  "与环境的 SSH 连接中断（退出码 255）",
+  "读取环境连接信息超时",
+  "请重新连接；持续失败时保存工作后重启环境。（代码 environment.control.attach）",
   "app.version.certificate",
   "app.version.forbidden",
   "app.version.timeout",

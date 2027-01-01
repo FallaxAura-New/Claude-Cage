@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -162,5 +163,77 @@ func TestAttachRetriesTransientSSHWithCurrentManifest(t *testing.T) {
 	}
 	if attempts.Load() != 2 || !s.ready || s.guestUpdateRequired {
 		t.Fatalf("after SSH retry: attempts=%d ready=%t update=%t", attempts.Load(), s.ready, s.guestUpdateRequired)
+	}
+}
+
+func TestMonitorReportsEnvironmentControlFailure(t *testing.T) {
+	s := transferMountServer(t, true, "current")
+	s.ready, s.networkPaused = true, true
+	installMockBrowserTransport(s, func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("browser health unavailable")
+	})
+	home := t.TempDir()
+	manifest, err := json.Marshal(cage.RequiredGuestManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	mobileTestSSHRewrite(t, s, home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, func(command string) string {
+		if !strings.Contains(command, "/etc/workbench/components.updating") {
+			return ":"
+		}
+		if attempts.Add(1) <= 2 {
+			return "exit 255"
+		}
+		return "printf '%s\\n' " + shellescape.Quote("{\"token\":\"guest-token\"}\nvnc-secret\n"+string(manifest))
+	})
+
+	// A browser health failure alone is not evidence of an SSH failure.
+	// After SSH recovers the browser can still be unhealthy.
+	skipped, failures := 0, 0
+	for tick := 1; tick <= 4; tick++ {
+		generation := s.guestUpdateGeneration
+		s.runEnvironmentMonitorTick(&skipped, &failures)
+		if tick == 3 {
+			// A slow version read can still publish a component warning
+			// after SSH fails. Both facts must reach the workbench.
+			s.noteGuestUpdateRequired(generation)
+		}
+		w := request(s, "GET", "/api/status", "", "", true)
+		var status map[string]any
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil {
+			t.Fatalf("tick %d: status HTTP %d", tick, w.Code)
+		}
+		if status["vm_running"] != true || status["ready"] != (tick == 1) || status["network_paused"] != true {
+			t.Fatalf("tick %d: running=%v ready=%v paused=%v", tick, status["vm_running"], status["ready"], status["network_paused"])
+		}
+		failure, published := status["environment_control_failure"]
+		if status["environment_update_required"] != (tick == 3) {
+			t.Fatalf("tick %d: update=%v", tick, status["environment_update_required"])
+		}
+		if tick != 3 {
+			if published {
+				t.Fatalf("tick %d: unexpected control failure %v", tick, failure)
+			}
+			continue
+		}
+		if failure != "transport" || attempts.Load() != 2 {
+			t.Fatalf("after %d SSH attempts: expected transport, got %v", attempts.Load(), failure)
+		}
+		t.Run("workbench", func(t *testing.T) {
+			node, err := exec.LookPath("node")
+			if err != nil {
+				t.Skip("checking the workbench status label requires Node.js")
+			}
+			cmd := exec.CommandContext(t.Context(), node, "--input-type=module", "-e", `
+import { readFileSync } from "node:fs";
+import { environmentControlLabel } from "../../ui/src/safety-state.mjs";
+console.log(environmentControlLabel(JSON.parse(readFileSync(0, "utf8")), key => key));
+`)
+			cmd.Stdin = w.Body
+			if output, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(output), "SSH") {
+				t.Fatalf("missing SSH diagnosis: %v %s", err, output)
+			}
+		})
 	}
 }

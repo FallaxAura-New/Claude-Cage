@@ -65,6 +65,7 @@ type Server struct {
 	guestManifest           *cage.GuestManifest
 	guestUpdateRequired     bool
 	guestUpdateError        string
+	guestControlFailure     string // Last failed connection snapshot, protected by mu.
 	storageRecoveryError    string
 	missingStorageDirectory string
 	closing                 bool
@@ -613,6 +614,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		"location": s.location, "network_error": s.currentNetworkErrorLocked(), "can_restore": e == nil,
 		"network_paused": s.networkPaused, "network_open": s.networkOpenLocked(time.Now()),
 		"safety": s.safety, "environment_update_required": s.guestUpdateRequired, "environment_update_error": s.guestUpdateError,
+	}
+	if localStorage && running && !s.ready && s.guestControlFailure != "" {
+		view["environment_control_failure"] = s.guestControlFailure
 	}
 	// environment_directory is the transfer folder used by existing layouts.
 	// The unlocked local agent needs the previous storage path for storage.set.
