@@ -19,6 +19,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
 	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -295,9 +296,32 @@ func (s *Server) hostToolsView() hostToolsView {
 	return view
 }
 
+// Revoke both local and remote access before making a different program
+// available under the same name. A failed revoke must leave the live plugin
+// and its settings intact. A later filesystem failure never re-grants access.
+func (s *Server) revokeBeforePluginChange(name string, installed bool) error {
+	if installed {
+		// A case-insensitive path can name a different, case-sensitive grant.
+		entries, err := os.ReadDir(s.hostPluginDir())
+		if err != nil || strings.HasPrefix(name, ".") || !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+			return entry.Name() == name && entry.IsDir()
+		}) {
+			return errors.New("没有找到这个插件")
+		}
+	}
+	if err := s.hostGrantStore().RevokePlugin(name); err != nil {
+		return usererror.New("撤销插件授权", "插件未更改", "请检查配置目录的读写权限后重试。", err)
+	}
+	return nil
+}
+
 // removeHostPlugin sets the plugin's folder aside under plugins-removed, so
 // nothing the user put there is lost.
 func (s *Server) removeHostPlugin(name string) error {
+	if err := s.revokeBeforePluginChange(name, true); err != nil {
+		return err
+	}
+	s.closeHostTools()
 	_, err := s.setAsideHostPlugin(name)
 	return err
 }
@@ -491,6 +515,12 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "服务正在关闭", http.StatusServiceUnavailable)
 		return
 	}
+	// Removal must not be combined with writes that can change the plugin
+	// before its grants are revoked.
+	if body.Remove != "" && (body.Plugin != "" || body.Install != "" || body.RestoreDefault != "" || body.Enabled != nil) {
+		requestError(w, errors.New("请单独卸载插件"))
+		return
+	}
 	commandsSwitch := body.Plugin == desktopclient.HostCommandsPlugin && body.On != nil
 	if body.Plugin == desktopclient.HostCommandsPlugin && body.Always != nil && *body.Always &&
 		(commandsSwitch && !*body.On || body.Enabled != nil && !*body.Enabled) {
@@ -560,8 +590,6 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.Remove != "" {
-		// Stop the plugin's program before its folder moves.
-		s.closeHostTools()
 		if err := s.removeHostPlugin(body.Remove); err != nil {
 			if ready || !s.hostToolsView().Enabled {
 				s.ensureHostToolsLocked()
@@ -571,7 +599,6 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		}
 		// A plugin installed again later starts turned on, and asks again.
 		_ = s.recordHostPluginOn(body.Remove, true)
-		_ = s.hostGrantStore().RevokePlugin(body.Remove)
 		s.forgetPluginSettings(body.Remove)
 		s.bundledPlugins().markDismissed(body.Remove, true)
 	}

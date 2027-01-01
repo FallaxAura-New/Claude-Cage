@@ -451,3 +451,104 @@ func TestDefaultPluginsStandWithoutAServer(t *testing.T) {
 		t.Fatalf("a workbench that deploys nothing wrote plugins: %v", err)
 	}
 }
+
+// Keep the real grant readable but make the lock unavailable, then retry
+// the same operation after fixing the filesystem.
+func TestPluginChangeWaitsForRevocation(t *testing.T) {
+	for _, op := range []string{"remove", "replace", "install"} {
+		t.Run(op, func(t *testing.T) {
+			s := &Server{profile: t.TempDir(), token: randomToken(), origin: "http://localhost:19003", draftStoreOverride: t.TempDir()}
+			const id = "my-helper"
+			target := filepath.Join(s.hostPluginDir(), id)
+			install := func(digest string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				s.installHostPluginDraft(rec, trustedPluginRequest(s, http.MethodPost, "/api/host-tools/drafts/install",
+					`{"id":"my-helper","kind":"host","replace":true,"confirm_overwrite":true,"digest":"`+digest+`"}`))
+				return rec
+			}
+			if op != "install" {
+				writeTestSubmission(t, s.draftStoreOverride, id, "local", []string{}, "print('original')\n")
+				if rec := install(reviewedDigest(t, s, id)); rec.Code != http.StatusOK {
+					t.Fatal(rec.Body.String())
+				}
+				if err := s.writePluginSettings(map[string]pluginSettingsRecord{id: {Values: map[string]string{"label": "original"}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			grants := s.hostGrantStore()
+			key := desktopclient.HostGrantPlugin + id
+			if op == "install" {
+				// A remotely shared plugin may have no local grant.
+				key = "remote-plugin:" + id
+			}
+			if err := grants.Grant(key, nil); err != nil {
+				t.Fatal(err)
+			}
+			var digest string
+			if op != "remove" {
+				writeTestSubmission(t, s.draftStoreOverride, id, "local", []string{}, "print('new')\n")
+				digest = reviewedDigest(t, s, id)
+			}
+			change := func() *httptest.ResponseRecorder {
+				if op != "remove" {
+					return install(digest)
+				}
+				rec := httptest.NewRecorder()
+				s.setHostTools(rec, trustedPluginRequest(s, http.MethodPost, "/api/host-tools", `{"remove":"my-helper"}`))
+				return rec
+			}
+			lock := grants.Path + ".lock"
+			if err := os.Remove(lock); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(lock, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if rec := change(); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "撤销插件授权失败") {
+				t.Errorf("change did not report revocation failure: %d %s", rec.Code, rec.Body.String())
+			}
+			if op == "install" {
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Error("draft installed with a stale grant")
+				}
+			} else {
+				data, err := os.ReadFile(filepath.Join(target, "server.py"))
+				if err != nil || string(data) != "print('original')\n" || s.readPluginSettings()[id].Values["label"] != "original" {
+					t.Error("original plugin or its settings changed before revocation")
+				}
+			}
+			if !grants.Allowed(key, nil) {
+				t.Fatal("failed to exercise a still-readable grant")
+			}
+			if err := os.Remove(lock); err != nil {
+				t.Fatal(err)
+			}
+			if rec := change(); rec.Code != http.StatusOK || grants.Allowed(key, nil) {
+				t.Fatalf("retry did not revoke and complete: %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestInvalidPluginRemovalKeepsAccess(t *testing.T) {
+	s := &Server{profile: t.TempDir(), token: randomToken(), origin: "http://localhost:19003"}
+	s.bundledPlugins().ensure()
+	grants := s.hostGrantStore()
+	key := desktopclient.HostGrantPlugin + "cage-plugin"
+	if err := grants.Grant(key, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"remove":"Cage-plugin"}`,
+		`{"remove":"cage-plugin","plugin":"cage-plugin","on":false}`,
+	} {
+		rec := httptest.NewRecorder()
+		s.setHostTools(rec, trustedPluginRequest(s, http.MethodPost, "/api/host-tools", body))
+		if rec.Code == http.StatusOK || !grants.Allowed(key, nil) || s.preferences.HostPluginsOff != "" {
+			t.Fatalf("invalid removal changed access: %s", body)
+		}
+		if _, err := os.Stat(filepath.Join(s.hostPluginDir(), "cage-plugin", hostbridge.ManifestFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

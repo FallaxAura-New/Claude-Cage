@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// An open reader does not prevent replacement on Unix.
+func replacementBusy(error) bool { return false }
+
 func syncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {

@@ -100,6 +100,10 @@ func validJSONSurrogates(data []byte) bool {
 }
 
 func WritePrivate(path string, v any) error {
+	return writePrivate(path, v, os.Rename)
+}
+
+func writePrivate(path string, v any, replace func(string, string) error) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -125,5 +129,5 @@ func WritePrivate(path string, v any) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), path)
+	return replace(f.Name(), path)
 }

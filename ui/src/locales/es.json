@@ -1141,6 +1141,7 @@
   "搜索节点、来源或协议": "Buscar nodos, fuentes o protocolos",
   "搜索设置": "Buscar en la configuración",
   "撤销": "Revocar",
+  "撤销插件授权失败：插件未更改。请检查配置目录的读写权限后重试。": "No se pudo revocar el permiso del complemento. El complemento no se ha modificado. Comprueba los permisos de lectura y escritura de la carpeta de configuración e inténtalo de nuevo.",
   "撤销 {0} 的授权": "Revocar la autorización de {0}",
   "撤销修改": "Deshacer cambios",
   "撤销全部项目的授权？": "¿Revocar la autorización de todos los proyectos?",

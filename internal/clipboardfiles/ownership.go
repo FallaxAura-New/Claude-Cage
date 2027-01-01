@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/durable"
 	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
@@ -183,7 +184,7 @@ func (store CacheStore) save(record cacheRecord) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return replaceCacheRecord(file.Name(), path)
+	return durable.ReplaceLockedRecord(file.Name(), path)
 }
 
 func (store CacheStore) load(id string) (cacheRecord, error) {
