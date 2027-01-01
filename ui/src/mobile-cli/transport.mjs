@@ -25,18 +25,21 @@ async function requestAPI(path, { body, signal, keepalive } = {}) {
     throw new Error(connectionErrorMessage(path, method, mobileText), { cause: error });
   }
   if (!response.ok) {
-    let message;
+    let message = "";
     const isPlainText = (response.headers.get("Content-Type") || "").startsWith("text/plain");
+    if (isPlainText && response.status !== 401) {
+      try { message = (await response.text()).trim().slice(0, 1200); }
+      catch (error) {
+        // A photo finish can be definitively rejected even when the
+        // connection drops before the explanation arrives.
+        if (body?.op !== "finish" || !/^\/api\/mobile\/desktop\/[^/]+\/upload$/.test(path)) throw error;
+      }
+    }
     if (response.status === 401) message = mobileText("连接授权已失效，请从 Cage 重新打开此页面。");
-    else if (response.status === 423) {
-      const detail = isPlainText ? (await response.text()).trim().slice(0, 1200) : "";
-      message = detail && detail !== "Cage 已锁定，请先登录" && detail !== "请先解锁 Cage"
-        ? detail
-        : mobileText("Cage 已锁定。请在电脑上解锁，再重新读取。");
-    } else if (isPlainText) {
-      message = (await response.text()).trim().slice(0, 1200);
-      if (path.endsWith("/continue") && response.status === 409)
-        message = httpErrorMessage(path, response.status, message, "text/plain", method, mobileText);
+    else if (response.status === 423 && (!message || message === "Cage 已锁定，请先登录" || message === "请先解锁 Cage")) {
+      message = mobileText("Cage 已锁定。请在电脑上解锁，再重新读取。");
+    } else if (isPlainText && path.endsWith("/continue") && response.status === 409) {
+      message = httpErrorMessage(path, response.status, message, "text/plain", method, mobileText);
     }
     // Both an old host and an old guest produce a 404. The paired link
     // carries the host's plain-text guidance but no recovery header.

@@ -141,6 +141,22 @@ for (const [operation, status] of [["chunk", undefined], ["start", 404], ["finis
   });
 }
 
+for (const status of [400, 423, 409]) {
+  test(`finish status ${status} survives an interrupted error body`, async t => {
+    const items = ["a.png", "b.png"].map(name => ({ name, bytes: new Uint8Array(10) }));
+    t.mock.method(globalThis, "fetch", async (_path, options) => {
+      const { op } = JSON.parse(options.body);
+      if (op !== "finish") return Response.json(op === "start" ? { upload_id: "id" } : { ok: true });
+      const body = new ReadableStream({ start(controller) { controller.error(new Error("interrupted")); } });
+      return new Response(body, { status, headers: { "Content-Type": "text/plain" } });
+    });
+    const result = await uploadDesktopPhotoBatch({ sessionId: "fixture", items, settleMs: 0 });
+    assert.deepEqual(result.remaining, status === 409 ? [items[1]] : items);
+    assert.equal(result.uncertainItem, status === 409 ? items[0] : undefined);
+    assert.match(result.error, status === 409 ? /远程对话/ : status === 423 ? /解锁/ : /400/);
+  });
+}
+
 test("a missing middle receipt names the selection and gives only untouched photos to Continue", async () => {
   const items = [1, 2, 3].map(size => ({ name: "image.png", bytes: new Uint8Array(size) }));
   const delivered = [];

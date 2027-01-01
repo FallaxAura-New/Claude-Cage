@@ -125,9 +125,27 @@ func Write(output io.Writer, paths []string) error {
 		if !filepath.IsAbs(selected) || !validName(name) || names[name] {
 			return errors.New("剪贴板文件名称无效或重复")
 		}
+		requiresDir := selected != original
+		// Walk joins child names with Clean, which can redirect link/..
+		// to another directory. Resolve only the parent so Walk still
+		// rejects a symlink selected as the last component.
+		if strings.Contains(filepath.ToSlash(selected), "/../") {
+			parent, _ := filepath.Split(selected)
+			dir, err := os.Stat(parent)
+			if err != nil {
+				return errors.New("无法读取所选剪贴板文件")
+			}
+			if clean, err := os.Stat(filepath.Clean(parent)); err != nil || !os.SameFile(dir, clean) {
+				resolved, err := filepath.EvalSymlinks(parent)
+				if err != nil {
+					return errors.New("无法读取所选剪贴板文件")
+				}
+				selected = filepath.Join(resolved, name)
+			}
+		}
 		names[name] = true
 		err := filepath.Walk(selected, func(path string, info os.FileInfo, err error) error {
-			if err != nil || (path == selected && selected != original && !info.IsDir()) {
+			if err != nil || (path == selected && requiresDir && !info.IsDir()) {
 				return errors.New("无法读取所选剪贴板文件")
 			}
 			if !(info.Mode().IsRegular() || info.IsDir()) || info.Size() > FileLimit {
