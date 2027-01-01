@@ -4,7 +4,7 @@ import { AudioInput } from "./audio-input-controller.mjs";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function createHarness({ getUserMedia } = {}) {
+function createHarness({ getUserMedia, addModule } = {}) {
   const sockets = [];
   const tracks = [];
   let mediaRequests = 0;
@@ -32,7 +32,7 @@ function createHarness({ getUserMedia } = {}) {
     constructor() {
       this.closed = false;
       this.destination = { kind: "destination" };
-      this.audioWorklet = { addModule: async () => {} };
+      this.audioWorklet = { addModule: addModule || (async () => {}) };
     }
     async resume() {}
     createMediaStreamSource(stream) {
@@ -239,3 +239,35 @@ test("AudioInput reconnects promptly after a working connection drops", async ()
     h.input.close();
   }
 });
+
+for (const failed of [false, true]) {
+  test(`an obsolete microphone worklet ${failed ? "failure" : "completion"} cannot stop a newer capture`, async () => {
+    let settle;
+    let modules = 0;
+    const h = createHarness({ addModule: () => {
+      if (++modules !== 1) return Promise.resolve();
+      return new Promise((resolve, reject) => { settle = () => failed ? reject(new Error("old module")) : resolve(); });
+    } });
+    try {
+      h.input.setActive(true);
+      await flush();
+      const socket = h.sockets[0];
+      socket.onmessage({ data: JSON.stringify({ format: "s16le", sample_rate: 48000, channels: 1, demand: true }) });
+      await flush();
+      assert.equal(modules, 1);
+      socket.onmessage({ data: JSON.stringify({ demand: false }) });
+      socket.onmessage({ data: JSON.stringify({ demand: true }) });
+      await flush();
+      assert.equal(h.tracks.length, 2);
+      assert.equal(h.tracks[0].stopped, true);
+      assert.deepEqual(h.states.at(-1), { demand: true, state: "capturing" });
+      settle();
+      await flush();
+      assert.equal(h.tracks[1].stopped, false);
+      const data = new ArrayBuffer(1920);
+      h.lastWorkletNode.port.onmessage({ data });
+      assert.deepEqual(socket.sent, [data]);
+      assert.deepEqual(h.states.at(-1), { demand: true, state: "capturing" });
+    } finally { h.input.close(); }
+  });
+}

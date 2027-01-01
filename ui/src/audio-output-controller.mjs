@@ -65,11 +65,13 @@ export class AudioOutput {
       }
       // Call resume directly from the pointer/key handler, before awaiting any
       // API request, so all three platform WebViews retain the user gesture.
+      const generation = this.generation;
+      const live = () => this.active && !this.disposed && generation === this.generation;
       const resume = this.context.resume();
       if (this.context.state !== "running") this.onState("blocked");
       void resume.then(() => {
-        if (this.context.state === "running") this.connect();
-      }).catch(() => this.onState("blocked"));
+        if (live() && this.context.state === "running") this.connect();
+      }).catch(() => { if (live()) this.onState("blocked"); });
     } catch { this.onState("unsupported"); }
   }
   disconnect() {

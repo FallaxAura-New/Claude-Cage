@@ -224,11 +224,9 @@ export class AudioInput {
       if (typeof context.resume === "function") {
         await context.resume().catch(() => {});
       }
+      if (!live()) return;
       await context.audioWorklet.addModule(this.deps.workletURL);
-      if (!live()) {
-        this.stopCapture();
-        return;
-      }
+      if (!live()) return;
 
       const source = context.createMediaStreamSource(stream);
       const node = new this.deps.AudioWorkletNode(context, "cage-audio-input", {
@@ -260,12 +258,10 @@ export class AudioInput {
       this.silence = silence;
       this._publish("capturing", "");
     } catch (error) {
-      const stillLive = live();
-      if (stream) {
-        for (const track of stream.getTracks()) track.stop();
-      }
+      // Superseded captures were already stopped by the newer generation.
+      // An old asynchronous failure must not stop that generation.
+      if (!live()) return;
       this.stopCapture();
-      if (!stillLive) return;
       const classified = classifyMicrophoneError(error);
       this._publish(classified.state, classified.message);
     }
